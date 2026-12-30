@@ -3093,17 +3093,11 @@ public class MainActivity extends Activity {
     }
 
     private ImageView avatar(String id, int size, Consumer<Bitmap> loaded) {
-        ImageView v = new ImageView(this);
+        Face v = new Face(this);
         v.setImageResource(R.drawable.ic_app);
         v.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, size), Ui.dp(this, size)));
         v.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        v.setOutlineProvider(new ViewOutlineProvider() {
-            @Override
-            public void getOutline(View view, Outline outline) {
-                outline.setOval(0, 0, view.getWidth(), view.getHeight());
-            }
-        });
-        v.setClipToOutline(true);
+        Badges.mark(v, id);
         Bitmap known = avatars.get(id);
         if (known != null) {
             v.setImageBitmap(known);
