@@ -16,7 +16,7 @@ import android.widget.Toast;
 final class Ui {
     static final int BLUE = Color.rgb(21, 101, 192);
 
-    static int dp(Activity a, int v) {
+    static int dp(android.content.Context a, int v) {
         return Math.round(v * a.getResources().getDisplayMetrics().density);
     }
 
