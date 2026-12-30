@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.SharedPreferences;
+import android.graphics.Color;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.View;
@@ -36,10 +37,15 @@ final class ComposeTools {
 
             public void afterTextChanged(Editable e) {
                 count.setText(TextTidy.count(e.toString()));
+                // The box stops at 40000 letters; warn shortly before.
+                count.setTextColor(e.length() > 38000 ? Color.RED : Color.GRAY);
             }
         });
+        count.setTextColor(Color.GRAY);
         box.addView(count);
 
+        LinearLayout tools = Ui.column(a);
+        tools.setVisibility(View.GONE);
         LinearLayout top = Ui.row(a);
         top.addView(Ui.small(a, "👁 معاينة", v -> preview(a, title, text)));
         top.addView(Ui.small(a, "↶ تراجع", v -> {
@@ -47,7 +53,11 @@ final class ComposeTools {
             else text.setText(history.pop());
             text.setSelection(text.length());
         }));
-        top.addView(Ui.small(a, "مسح", v -> change(text, history, s -> "")));
+        top.addView(Ui.small(a, "أدوات الكتابة ▾", v -> {
+            boolean show = tools.getVisibility() != View.VISIBLE;
+            tools.setVisibility(show ? View.VISIBLE : View.GONE);
+            ((Button) v).setText(show ? "إخفاء الأدوات ▴" : "أدوات الكتابة ▾");
+        }));
         box.addView(top);
 
         LinearLayout tabs = Ui.row(a), panel = Ui.column(a);
@@ -62,8 +72,10 @@ final class ComposeTools {
             }));
         }
         ((Button) tabs.getChildAt(0)).setText(Icons.text(a, "● " + names[0], Ui.BLUE));
-        box.addView(tabs);
-        box.addView(panel);
+        tools.addView(tabs);
+        tools.addView(panel);
+        tools.addView(Ui.button(a, "مسح النص", v -> change(text, history, s -> "")));
+        box.addView(tools);
         section(a, 0, panel, title, text, history);
         return box;
     }
