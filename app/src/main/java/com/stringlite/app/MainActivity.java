@@ -122,7 +122,7 @@ public class MainActivity extends Activity {
 
         LinearLayout root = Ui.column(this);
         root.setBackgroundColor(Color.rgb(243, 246, 251));
-        int p = Ui.dp(this, PostStyle.PAGE_PADDING);
+        int p = Ui.dp(this, 14);
         header = Ui.column(this);
         GradientDrawable cloth = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xFF0D47A1, 0xFF1976D2});
@@ -169,8 +169,6 @@ public class MainActivity extends Activity {
         heading.setOnClickListener(v -> scroll.smoothScrollTo(0, 0));
         body = Ui.column(this);
         body.setPadding(p, p, p, p);
-        body.setClipToPadding(false); // posts reach both edges of the screen
-        body.setClipChildren(false);
         scroll.addView(body);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
@@ -715,7 +713,7 @@ public class MainActivity extends Activity {
     /** Posts from followed accounts and joined libraries. The two lists are kept on the phone. */
     private void followingFeed() {
         int s = screen;
-        LinearLayout list = PostStyle.feed(this);
+        LinearLayout list = new Art.ThreadColumn(this);
         body.addView(list);
         if (links().fresh(uid, LINKS_AGE)) {
             showFollowing(links().ids(uid, LinkStore.FOLLOWS), links().ids(uid, LinkStore.JOINED), list, s);
@@ -921,7 +919,7 @@ public class MainActivity extends Activity {
         int s = clear();
         heading.setText("البحث");
         body.addView(Ui.text(this, "نتائج: " + words, 18, true));
-        LinearLayout list = PostStyle.feed(this);
+        LinearLayout list = Ui.column(this);
         body.addView(list);
         paged(db.collection("posts").orderBy(FieldPath.documentId()), null, 100, list, s, page -> {
             for (DocumentSnapshot d : page) {
@@ -942,7 +940,7 @@ public class MainActivity extends Activity {
     }
 
     private void feed(Query base, LinearLayout into) {
-        LinearLayout list = PostStyle.feed(this);
+        LinearLayout list = new Art.ThreadColumn(this);
         into.addView(list);
         page(base.orderBy(FieldPath.documentId()), null, list, screen);
     }
@@ -1000,16 +998,14 @@ public class MainActivity extends Activity {
         Blob blob = d.getBlob("body");
         String text = blob == null ? "" : Gz.unpack(blob.toBytes());
 
-        LinearLayout card = PostStyle.post(this);
+        LinearLayout card = Ui.card(this);
         LinearLayout head = Ui.row(this);
         head.addView(authorWithLibrary(author, libId, libName));
         head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView who = Ui.text(this, "", 15, false);
-        who.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 8), 0);
+        TextView who = Ui.text(this, "  " + authorName + "\n  في " + libName + ago(d.getDate("createdAt")), 13, true);
         String[] names = {authorName, libName}; // the stored copies until the current names arrive
         String when = ago(d.getDate("createdAt"));
-        Runnable rename = () -> who.setText(PostStyle.byline(names[0], names[1], when));
-        rename.run();
+        Runnable rename = () -> who.setText("  " + names[0] + "\n  في " + names[1] + when);
         Names.user(author, n -> {
             names[0] = n;
             rename.run();
@@ -1020,12 +1016,9 @@ public class MainActivity extends Activity {
         });
         head.addView(who, new LinearLayout.LayoutParams(0, -2, 1));
         TextView menu = Ui.text(this, "⋮", 22, true);
-        menu.setTextColor(PostStyle.MUTED);
         menu.setPadding(Ui.dp(this, 14), Ui.dp(this, 6), Ui.dp(this, 14), Ui.dp(this, 6));
         menu.setContentDescription("خيارات المنشور");
-        Art.Action[] bookmark = new Art.Action[1];
-        menu.setOnClickListener(v -> more(id, author, libId, title, text, names[0], names[1],
-                () -> bookmark[0].set(saved().contains(id), 0)));
+        menu.setOnClickListener(v -> more(id, author, libId, title, text, names[0], names[1]));
         head.addView(menu);
         head.setOnClickListener(v -> open(() -> profile(author)));
         card.addView(head);
@@ -1035,26 +1028,11 @@ public class MainActivity extends Activity {
         if (!title.isEmpty()) card.addView(Ui.text(this, title, 18, true));
         TextView content = Ui.text(this, text, prefs().getInt("font", 16), false);
         content.setMaxLines(8);
-        content.setLineSpacing(0, 1.15f);
         boolean[] tappedLink = {false};
         linkify(content, text, tappedLink);
-        TextView expand = Ui.text(this, "عرض المزيد", 14, true);
-        expand.setTextColor(Ui.BLUE);
-        expand.setVisibility(View.GONE);
-        Runnable toggle = () -> {
-            boolean closed = content.getMaxLines() == 8;
-            content.setMaxLines(closed ? Integer.MAX_VALUE : 8);
-            expand.setText(closed ? "عرض أقل" : "عرض المزيد");
-        };
-        expand.setOnClickListener(v -> toggle.run());
-        content.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            if (content.getLineCount() > 8 && expand.getVisibility() == View.GONE) {
-                content.post(() -> expand.setVisibility(View.VISIBLE));
-            }
-        });
         content.setOnClickListener(v -> {
             if (tappedLink[0]) tappedLink[0] = false;
-            else toggle.run();
+            else content.setMaxLines(content.getMaxLines() == 8 ? Integer.MAX_VALUE : 8);
         });
         content.setOnLongClickListener(v -> {
             ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
@@ -1066,7 +1044,6 @@ public class MainActivity extends Activity {
             card.addView(Ui.text(this, "وقت القراءة بالدقائق: " + (text.length() / 1000 + 1), 12, false));
         }
         card.addView(content);
-        card.addView(expand);
 
         String link = str(d, "link");
         if (!LinkPreview.domain(link).isEmpty()) card.addView(linkCard(d, link));
@@ -1078,18 +1055,13 @@ public class MainActivity extends Activity {
         String quoteId = str(d, "quoteId");
         if (!quoteId.isEmpty()) card.addView(quoteBox(quoteId));
 
-        LinearLayout reactions = Ui.column(this);
-        card.addView(reactions); // chips sit under the content, above the actions
-        card.addView(PostStyle.divider(this));
         LinearLayout actions = Ui.row(this);
         Art.Action like = action(actions, Art.Action.LIKE);
         Art.Action comment = action(actions, Art.Action.COMMENT);
         Art.Action repost = action(actions, Art.Action.REPOST);
+        Art.Action quote = action(actions, Art.Action.QUOTE);
         Art.Action sticker = action(actions, Art.Action.STICKER);
-        actions.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        Art.Action save = action(actions, Art.Action.SAVE);
-        save.set(saved().contains(id), 0);
-        bookmark[0] = save;
+        Art.Action copy = action(actions, Art.Action.COPY);
         like.set(marked("likes", id), num(d, "likes"));
         comment.set(false, num(d, "comments"));
         repost.set(marked("reposts", id), num(d, "reposts"));
@@ -1109,22 +1081,16 @@ public class MainActivity extends Activity {
                         fail(e);
                     });
         }));
-        repost.setOnClickListener(v -> {
-            String[] choices = {repost.isOn() ? "إلغاء إعادة النشر" : "إعادة نشر", "اقتباس"};
-            new AlertDialog.Builder(this).setItems(choices, (dialog, i) -> {
-                if (i == 0) react("reposts", id, repost);
-                else open(() -> compose(id));
-            }).show();
-        });
-        save.setOnClickListener(v -> {
-            boolean keep = !saved().contains(id);
-            if (keep) saved().edit().putBoolean(id, true).apply();
-            else saved().edit().remove(id).apply();
-            save.tie(keep, 0);
-            Ui.toast(this, keep ? "حُفظ على هذا الهاتف" : "أزيل من المحفوظات");
-            if (!keep && heading.getText().toString().equals("المحفوظات")) refresh();
+        repost.setOnClickListener(v -> react("reposts", id, repost));
+        quote.setOnClickListener(v -> open(() -> compose(id)));
+        copy.setOnClickListener(v -> {
+            ClipboardManager c = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            c.setPrimaryClip(ClipData.newPlainText("خيط", Inline.spoken(text) + "\n— " + names[0]));
+            Ui.toast(this, "نُسخ النص");
         });
         card.addView(actions);
+        LinearLayout reactions = Ui.column(this);
+        card.addView(reactions);
         long[] count = {num(d, "reactions")};
         Runnable[] load = new Runnable[1];
         load[0] = () -> Reactions.show(this, reactions, id, count[0], uid, author.equals(uid) || admin, blocked,
@@ -1163,11 +1129,10 @@ public class MainActivity extends Activity {
     }
 
     private View quoteBox(String quoteId) {
-        LinearLayout box = PostStyle.tinted(this);
-        LinearLayout inner = PostStyle.barred(this, box, Ui.BLUE);
+        LinearLayout box = Ui.card(this);
         TextView words = Ui.text(this, "…", 14, false);
         words.setMaxLines(5);
-        inner.addView(words);
+        box.addView(words);
         db.collection("posts").document(quoteId).get().addOnSuccessListener(q -> {
             if (!q.exists()) {
                 words.setText("المنشور الأصلي محذوف");
@@ -1177,7 +1142,7 @@ public class MainActivity extends Activity {
                 words.setText(Icons.text(this, "❝ " + bodyOf(q) + "\n— " + str(q, "authorName"), Ui.BLUE));
                 Names.user(str(q, "authorId"), n -> words.setText(Icons.text(this, "❝ " + bodyOf(q) + "\n— " + n, Ui.BLUE)));
                 box.setOnClickListener(v -> open(() -> comments(quoteId)));
-                if (Boolean.TRUE.equals(q.getBoolean("ai"))) inner.addView(aiBadge(), 0);
+                if (Boolean.TRUE.equals(q.getBoolean("ai"))) box.addView(aiBadge(), 0);
             }
         }).addOnFailureListener(e -> words.setText("تعذر تحميل الاقتباس"));
         return box;
@@ -1190,8 +1155,7 @@ public class MainActivity extends Activity {
 
     private Art.Action action(LinearLayout row, int kind) {
         Art.Action a = new Art.Action(this, kind);
-        int width = Ui.dp(this, kind <= Art.Action.REPOST ? 72 : 48);
-        row.addView(a, new LinearLayout.LayoutParams(width, -2));
+        row.addView(a, new LinearLayout.LayoutParams(0, -2, 1));
         return a;
     }
 
@@ -1255,11 +1219,10 @@ public class MainActivity extends Activity {
     }
 
     private void more(String postId, String author, String libId, String title, String raw,
-                      String authorName, String libName, Runnable marked) {
+                      String authorName, String libName) {
         final String text = Inline.spoken(raw);
         List<String> items = new ArrayList<>();
         items.add(saved().contains(postId) ? "إزالة من المحفوظات" : "حفظ المنشور");
-        items.add("نسخ النص");
         items.add("مشاركة رابط المنشور");
         items.add("نسخ رابط المنشور");
         items.add("إرسال إلى تيليغرام");
@@ -1280,17 +1243,11 @@ public class MainActivity extends Activity {
             switch (items.get(i)) {
                 case "حفظ المنشور":
                     saved().edit().putBoolean(postId, true).apply();
-                    marked.run();
                     Ui.toast(this, "حُفظ على هذا الهاتف");
                     break;
                 case "إزالة من المحفوظات":
                     saved().edit().remove(postId).apply();
                     refresh();
-                    break;
-                case "نسخ النص":
-                    ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
-                            .setPrimaryClip(ClipData.newPlainText("خيط", text + "\n— " + authorName));
-                    Ui.toast(this, "نُسخ النص");
                     break;
                 case "نسخ رابط المنشور":
                     copyLink(ShareLinks.url("p", postId));
@@ -1469,14 +1426,18 @@ public class MainActivity extends Activity {
     }
 
     private View linkCard(DocumentSnapshot d, String url) {
-        LinearLayout box = PostStyle.tinted(this);
+        LinearLayout box = Ui.card(this);
         Blob picture = d.getBlob("linkImage");
         if (picture != null) {
             byte[] bytes = picture.toBytes();
             ImageView image = new ImageView(this);
             image.setImageBitmap(BitmapFactory.decodeByteArray(bytes, 0, bytes.length));
             image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            box.addView(image, new LinearLayout.LayoutParams(-1, Ui.dp(this, 190)));
+            android.graphics.drawable.GradientDrawable round = new android.graphics.drawable.GradientDrawable();
+            round.setCornerRadius(Ui.dp(this, 10));
+            image.setBackground(round);
+            image.setClipToOutline(true);
+            box.addView(image, new LinearLayout.LayoutParams(-1, Ui.dp(this, 170)));
         }
         String siteDomain = LinkPreview.domain(url), known = Links.siteName(siteDomain);
         // A known site without a picture still gets a face of its own.
@@ -1486,32 +1447,32 @@ public class MainActivity extends Activity {
             face.setTextColor(android.graphics.Color.WHITE);
             android.graphics.drawable.GradientDrawable fill = new android.graphics.drawable.GradientDrawable();
             fill.setColor(siteColor(siteDomain));
+            fill.setCornerRadius(Ui.dp(this, 10));
             face.setBackground(fill);
             box.addView(face, new LinearLayout.LayoutParams(-1, Ui.dp(this, 70)));
         }
-        LinearLayout words = PostStyle.barred(this, box, siteColor(LinkPreview.domain(url)));
         String media = Media.kind(url);
         if (!media.isEmpty()) {
             TextView chip = Ui.text(this, media, 13, true);
             chip.setTextColor(siteColor(siteDomain));
-            words.addView(chip);
+            box.addView(chip);
         }
         String title = str(d, "linkTitle");
         if (!title.isEmpty()) {
             TextView heading2 = Ui.text(this, title, 15, true);
             heading2.setMaxLines(2);
             heading2.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            words.addView(heading2);
+            box.addView(heading2);
         }
         // The site's name is always worked out from the address itself.
         String domain = LinkPreview.domain(url), name = Links.siteName(domain);
         TextView site = Ui.label(this, "🔗 " + (name.isEmpty() ? domain : name + "  |  " + domain), 13, false);
         site.setTextColor(siteColor(domain));
-        words.addView(site);
+        box.addView(site);
         if (!LinkGuard.warning(url).isEmpty()) {
             TextView careful = Ui.text(this, "تحقق من الرابط قبل فتحه", 12, true);
             careful.setTextColor(android.graphics.Color.rgb(154, 91, 0));
-            words.addView(careful);
+            box.addView(careful);
         }
         box.setOnClickListener(v -> openLink(url));
         box.setOnLongClickListener(v -> copyLink(url));
@@ -1813,12 +1774,12 @@ public class MainActivity extends Activity {
             if (quoteId != null) body.addView(quoteBox(quoteId));
             android.widget.Switch byAi = new android.widget.Switch(this);
             byAi.setText("مكتوب بالذكاء الاصطناعي");
+            android.widget.Switch toChannel = new android.widget.Switch(this);
+            toChannel.setText("انشر أيضاً في قناتي على تيليغرام");
             LinearLayout options = Ui.card(this);
             byAi.setMinHeight(Ui.dp(this, 48));
             toChannel.setMinHeight(Ui.dp(this, 48));
             options.addView(byAi);
-            android.widget.Switch toChannel = new android.widget.Switch(this);
-            toChannel.setText("انشر أيضاً في قناتي على تيليغرام");
             if (Telegram.linked(this, uid)) options.addView(toChannel);
             body.addView(options);
             android.widget.ProgressBar wait = new android.widget.ProgressBar(this);
@@ -1895,7 +1856,7 @@ public class MainActivity extends Activity {
                 return;
             }
             String owner = str(p, "authorId");
-            body.addView(PostStyle.edge(this, postCard(p)));
+            body.addView(postCard(p));
             EditText text = limit(Ui.input(this, "اكتب تعليقاً…", false), 1000);
             text.setText(prefs().getString("comment_" + postId, ""));
             text.addTextChangedListener(new TextWatcher() {
@@ -2245,7 +2206,7 @@ public class MainActivity extends Activity {
 
     /** The pinned post, unless it was deleted, moved away or written by a blocked account. */
     private void pinned(String libId, String postId, boolean mine, int s) {
-        LinearLayout slot = PostStyle.feed(this);
+        LinearLayout slot = Ui.column(this);
         body.addView(slot);
         db.collection("posts").document(postId).get().addOnSuccessListener(p -> {
             if (s != screen || !p.exists() || !str(p, "libraryId").equals(libId)
@@ -2912,7 +2873,6 @@ public class MainActivity extends Activity {
         bar.setBackgroundColor(Color.WHITE);
         LinearLayout content = Ui.column(this);
         content.setPadding(0, Ui.dp(this, 10), 0, 0);
-        content.setClipChildren(false); // its posts are wider than it is
         TextView[] tabs = new TextView[names.length];
         for (int i = 0; i < names.length; i++) {
             final int chosen = i;
@@ -3039,9 +2999,7 @@ public class MainActivity extends Activity {
 
     private void showPost(String postId, int s) {
         db.collection("posts").document(postId).get().addOnSuccessListener(p -> {
-            if (s == screen && p.exists() && !blocked.contains(str(p, "authorId"))) {
-                body.addView(PostStyle.edge(this, postCard(p)));
-            }
+            if (s == screen && p.exists() && !blocked.contains(str(p, "authorId"))) body.addView(postCard(p));
         });
     }
 
