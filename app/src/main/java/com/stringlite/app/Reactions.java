@@ -210,7 +210,8 @@ final class Reactions {
                 if (blocked.contains(from)) continue;
                 ImageView v = picture(a, d);
                 v.setContentDescription("تفاعل " + d.getString("userName"));
-                v.setPadding(Ui.dp(a, 3), 0, Ui.dp(a, 3), 0);
+                v.setPadding(Ui.dp(a, 10), Ui.dp(a, 4), Ui.dp(a, 10), Ui.dp(a, 4));
+                v.setBackground(PostStyle.chip(a));
                 v.setOnClickListener(x -> open.accept(from));
                 v.setOnLongClickListener(x -> {
                     boolean mine = from.equals(uid);
@@ -221,10 +222,14 @@ final class Reactions {
                     d2.show();
                     return true;
                 });
-                row.addView(v, new LinearLayout.LayoutParams(Ui.dp(a, 48), Ui.dp(a, 48)));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(a, 56), Ui.dp(a, 40));
+                lp.setMargins(Ui.dp(a, 3), Ui.dp(a, 6), Ui.dp(a, 3), Ui.dp(a, 6));
+                row.addView(v, lp);
             }
             if (count > q.size()) {
                 TextView more = Ui.text(a, "+" + (count - q.size()), 14, true);
+                more.setBackground(PostStyle.chip(a));
+                more.setPadding(Ui.dp(a, 12), Ui.dp(a, 8), Ui.dp(a, 12), Ui.dp(a, 8));
                 row.addView(more);
             }
             HorizontalScrollView scroll = new HorizontalScrollView(a);
