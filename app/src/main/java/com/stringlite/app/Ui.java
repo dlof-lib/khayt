@@ -76,29 +76,71 @@ final class Ui {
         return e;
     }
 
+    /** The ordinary button: white with a thin border. */
     static Button button(Activity a, String s, View.OnClickListener click) {
+        return styled(a, s, click, Color.WHITE, Color.rgb(13, 71, 161), Color.rgb(200, 213, 232));
+    }
+
+    /** The one main action of a screen: solid blue. */
+    static Button primary(Activity a, String s, View.OnClickListener click) {
+        return styled(a, s, click, BLUE, Color.WHITE, BLUE);
+    }
+
+    /** Deleting and banning: red. */
+    static Button danger(Activity a, String s, View.OnClickListener click) {
+        int red = Color.rgb(179, 38, 30);
+        return styled(a, s, click, Color.WHITE, red, Color.rgb(240, 200, 196));
+    }
+
+    private static Button styled(Activity a, String s, View.OnClickListener click, int fill, int ink, int edge) {
         Button b = new Button(a);
-        b.setText(Icons.text(a, s, Color.rgb(13, 71, 161)));
+        b.setText(Icons.text(a, s, ink));
         b.setAllCaps(false);
-        b.setOnClickListener(click);
+        b.setTextSize(14);
+        long[] last = {0};
+        boolean main = fill == BLUE;
+        if (click != null) b.setOnClickListener(v -> {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (now - last[0] < 600) return;
+            last[0] = now;
+            if (main) v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+            click.onClick(v);
+        });
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.rgb(232, 240, 252));
-        bg.setCornerRadius(dp(a, 22));
-        bg.setStroke(dp(a, 1), BLUE, dp(a, 6), dp(a, 4));
+        bg.setColor(fill);
+        bg.setCornerRadius(dp(a, 12));
+        bg.setStroke(dp(a, 1), edge);
         b.setBackground(bg);
-        b.setTextColor(Color.rgb(13, 71, 161));
+        b.setTextColor(ink);
         b.setStateListAnimator(null);
-        b.setMinHeight(dp(a, 46));
+        b.setMinHeight(dp(a, 48));
+        b.setMinimumHeight(dp(a, 48));
+        b.setPadding(dp(a, 8), dp(a, 6), dp(a, 8), dp(a, 6));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.setMargins(dp(a, 3), dp(a, 4), dp(a, 3), dp(a, 4));
         b.setLayoutParams(lp);
         return b;
     }
 
+    /** Buttons two to a row; a last odd one takes the whole width. */
+    static LinearLayout grid(Activity a, View... items) {
+        LinearLayout all = column(a), line = null;
+        for (int i = 0; i < items.length; i++) {
+            if (i % 2 == 0) {
+                line = row(a);
+                all.addView(line, new LinearLayout.LayoutParams(-1, -2));
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, 1);
+            lp.setMargins(dp(a, 3), dp(a, 4), dp(a, 3), dp(a, 4));
+            line.addView(items[i], lp);
+        }
+        return all;
+    }
+
     /** A button that takes an equal share of a row. */
     static Button small(Activity a, String s, View.OnClickListener click) {
         Button b = button(a, s, click);
-        b.setTextSize(12);
+        b.setTextSize(13);
         b.setMinWidth(0);
         b.setMinimumWidth(0);
         b.setPadding(0, 0, 0, 0);
@@ -106,6 +148,26 @@ final class Ui {
         lp.setMargins(dp(a, 2), dp(a, 4), dp(a, 2), dp(a, 4));
         b.setLayoutParams(lp);
         return b;
+    }
+
+    /** The chosen one of a row of choices. */
+    static Button smallOn(Activity a, String s, View.OnClickListener click) {
+        Button b = small(a, s, click);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.rgb(219, 232, 251));
+        bg.setCornerRadius(dp(a, 12));
+        bg.setStroke(dp(a, 2), BLUE);
+        b.setBackground(bg);
+        b.setSelected(true);
+        return b;
+    }
+
+    /** One button that opens a short list of paths; pairs are name then action. */
+    static Button menu(Activity a, String s, Object... pairs) {
+        String[] names = new String[pairs.length / 2];
+        for (int i = 0; i < names.length; i++) names[i] = (String) pairs[2 * i];
+        return button(a, s + " ▾", v -> new android.app.AlertDialog.Builder(a).setTitle(s)
+                .setItems(names, (dialog, i) -> ((Runnable) pairs[2 * i + 1]).run()).show());
     }
 
     static void toast(Activity a, String s) {
