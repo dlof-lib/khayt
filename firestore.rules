@@ -1,0 +1,214 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function isAdmin() { return signedIn() && exists(/databases/$(database)/documents/admins/$(me())); }
+    function active() { return signedIn() && !exists(/databases/$(database)/documents/banned/$(me())); }
+    function myName() { return getAfter(/databases/$(database)/documents/users/$(me())).data.name; }
+    function str(v, max) { return v is string && v.size() > 0 && v.size() <= max; }
+    function changedOnly(k) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly([k]); }
+
+    // A counter moves by one only together with the link document that justifies it.
+    function step(k, link) {
+      return changedOnly(k) && (
+        (!exists(link) && existsAfter(link) && request.resource.data[k] == resource.data[k] + 1) ||
+        (exists(link) && !existsAfter(link) && request.resource.data[k] == resource.data[k] - 1));
+    }
+    function counted(target, k, delta) {
+      return getAfter(target).data[k] == get(target).data[k] + delta;
+    }
+
+    // The comment counter moves only together with the comment named in lastComment.
+    function commentCounter(postId) {
+      let comment = /databases/$(database)/documents/posts/$(postId)/comments/$(request.resource.data.lastComment);
+      let before = resource.data.get('comments', 0);
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['comments','lastComment']) && (
+        (!exists(comment) && existsAfter(comment) && request.resource.data.comments == before + 1) ||
+        (exists(comment) && !existsAfter(comment) && request.resource.data.comments == before - 1));
+    }
+
+    // Profile links: at most five, each a short label and an https address.
+    function okLink(l) {
+      return l is map && l.keys().hasOnly(['title','url'])
+        && l.title is string && l.title.size() <= 30
+        && l.url is string && l.url.size() <= 300 && l.url.matches('(?i)https://.+');
+    }
+    function okLinks(v) {
+      return v is list && v.size() <= 5
+        && (v.size() < 1 || okLink(v[0])) && (v.size() < 2 || okLink(v[1]))
+        && (v.size() < 3 || okLink(v[2])) && (v.size() < 4 || okLink(v[3]))
+        && (v.size() < 5 || okLink(v[4]));
+    }
+
+    match /admins/{uid} { allow get: if signedIn() && me() == uid; allow write: if false; }
+    match /banned/{uid} {
+      allow get: if signedIn() && (me() == uid || isAdmin());
+      allow write: if isAdmin();
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create: if active() && me() == uid
+        && request.resource.data.keys().hasOnly(['name','domain','followers','createdAt'])
+        && str(request.resource.data.name, 40) && str(request.resource.data.domain, 20)
+        && request.resource.data.followers == 0;
+      allow update: if active() && me() != uid
+        && step('followers', /databases/$(database)/documents/follows/$(me() + '_' + uid));
+      // The owner edits only the public details, never the name or the followers count.
+      allow update: if active() && me() == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['bio','city','domain','links'])
+        && str(request.resource.data.domain, 20)
+        && request.resource.data.get('bio', '') is string && request.resource.data.get('bio', '').size() <= 300
+        && request.resource.data.get('city', '') is string && request.resource.data.get('city', '').size() <= 40
+        && okLinks(request.resource.data.get('links', []));
+      match /blocked/{other} { allow read, write: if signedIn() && me() == uid; }
+    }
+
+    // Phone numbers are kept apart from the public profile. The owner chooses who reads:
+    // nobody, the accounts the owner follows, or every member. A block always wins.
+    match /phones/{uid} {
+      allow get: if signedIn() && (me() == uid || (active()
+        && !exists(/databases/$(database)/documents/users/$(uid)/blocked/$(me()))
+        && (resource.data.visibility == 'public'
+            || (resource.data.visibility == 'following'
+                && exists(/databases/$(database)/documents/follows/$(uid + '_' + me()))))));
+      allow create, update: if active() && me() == uid
+        && request.resource.data.keys().hasOnly(['number','visibility'])
+        && request.resource.data.number is string
+        && request.resource.data.number.matches('[+][1-9][0-9]{7,14}')
+        && request.resource.data.visibility in ['private','following','public'];
+      allow delete: if signedIn() && me() == uid;
+    }
+
+    match /avatars/{uid} {
+      allow read: if signedIn();
+      allow write: if active() && me() == uid
+        && request.resource.data.keys().hasOnly(['data'])
+        && request.resource.data.data is bytes && request.resource.data.data.size() < 30000;
+    }
+
+    match /libraries/{id} {
+      allow read: if signedIn();
+      allow create: if active()
+        && request.resource.data.keys().hasOnly(['name','ownerId','ownerName','members','createdAt'])
+        && request.resource.data.ownerId == me() && request.resource.data.ownerName == myName()
+        && str(request.resource.data.name, 40) && request.resource.data.members == 0;
+      allow update: if active()
+        && step('members', /databases/$(database)/documents/memberships/$(me() + '_' + id));
+    }
+
+    match /libraryImages/{id} {
+      allow read: if signedIn();
+      allow write: if active()
+        && get(/databases/$(database)/documents/libraries/$(id)).data.ownerId == me()
+        && request.resource.data.keys().hasOnly(['data'])
+        && request.resource.data.data is bytes && request.resource.data.data.size() < 60000;
+      allow delete: if isAdmin();
+    }
+
+    match /posts/{id} {
+      allow read: if signedIn();
+      allow create: if active()
+        && request.resource.data.keys().hasOnly(['authorId','authorName','libraryId','libraryName','title','body','likes','reposts','comments','quoteId','link','linkTitle','linkImage','createdAt'])
+        && request.resource.data.authorId == me() && request.resource.data.authorName == myName()
+        && get(/databases/$(database)/documents/libraries/$(request.resource.data.libraryId)).data.ownerId == me()
+        && get(/databases/$(database)/documents/libraries/$(request.resource.data.libraryId)).data.name == request.resource.data.libraryName
+        && request.resource.data.title is string && request.resource.data.title.size() <= 100
+        && request.resource.data.body is bytes && request.resource.data.body.size() < 100000
+        && request.resource.data.likes == 0 && request.resource.data.reposts == 0
+        && request.resource.data.comments == 0
+        && (!('link' in request.resource.data) || (request.resource.data.link is string
+            && request.resource.data.link.size() <= 500 && request.resource.data.link.matches('(?i)https://.+')))
+        && request.resource.data.get('linkTitle', '') is string && request.resource.data.get('linkTitle', '').size() <= 150
+        && (!('linkImage' in request.resource.data) || (request.resource.data.linkImage is bytes
+            && request.resource.data.linkImage.size() < 40000))
+        && (!('quoteId' in request.resource.data)
+            || exists(/databases/$(database)/documents/posts/$(request.resource.data.quoteId)))
+        && request.resource.data.createdAt == request.time
+        && id.matches('[0-9]{13}_[0-9a-f]{8}')
+        && 9999999999999 - int(id.split('_')[0]) > request.time.toMillis() - 3600000
+        && 9999999999999 - int(id.split('_')[0]) < request.time.toMillis() + 3600000;
+      allow update: if active() && (
+        step('likes', /databases/$(database)/documents/likes/$(me() + '_' + id)) ||
+        step('reposts', /databases/$(database)/documents/reposts/$(me() + '_' + id)) ||
+        commentCounter(id));
+      allow delete: if isAdmin() || (active() && resource.data.authorId == me());
+
+      match /comments/{cid} {
+        allow read: if signedIn();
+        allow create: if active()
+          && request.resource.data.keys().hasOnly(['authorId','authorName','text','createdAt'])
+          && request.resource.data.authorId == me() && request.resource.data.authorName == myName()
+          && str(request.resource.data.text, 1000) && request.resource.data.createdAt == request.time
+          && getAfter(/databases/$(database)/documents/posts/$(id)).data.lastComment == cid
+          && getAfter(/databases/$(database)/documents/posts/$(id)).data.comments
+             == get(/databases/$(database)/documents/posts/$(id)).data.get('comments', 0) + 1;
+        allow delete: if active()
+          && (resource.data.authorId == me() || isAdmin()
+              || get(/databases/$(database)/documents/posts/$(id)).data.authorId == me())
+          && getAfter(/databases/$(database)/documents/posts/$(id)).data.lastComment == cid
+          && getAfter(/databases/$(database)/documents/posts/$(id)).data.comments
+             == get(/databases/$(database)/documents/posts/$(id)).data.comments - 1;
+      }
+    }
+
+    match /likes/{id} {
+      allow get: if signedIn() && id.matches(me() + '_.*');
+      allow create: if active() && id == me() + '_' + request.resource.data.postId
+        && request.resource.data.userId == me()
+        && request.resource.data.keys().hasOnly(['userId','postId'])
+        && counted(/databases/$(database)/documents/posts/$(request.resource.data.postId), 'likes', 1);
+      allow delete: if active() && resource.data.userId == me()
+        && counted(/databases/$(database)/documents/posts/$(resource.data.postId), 'likes', -1);
+    }
+
+    match /reposts/{id} {
+      allow get: if signedIn() && id.matches(me() + '_.*');
+      allow list: if signedIn() && resource.data.userId == me();
+      allow create: if active() && id == me() + '_' + request.resource.data.postId
+        && request.resource.data.userId == me()
+        && request.resource.data.keys().hasOnly(['userId','postId'])
+        && counted(/databases/$(database)/documents/posts/$(request.resource.data.postId), 'reposts', 1);
+      allow delete: if active() && resource.data.userId == me()
+        && counted(/databases/$(database)/documents/posts/$(resource.data.postId), 'reposts', -1);
+    }
+
+    match /memberships/{id} {
+      allow read: if signedIn();
+      allow create: if active() && id == me() + '_' + request.resource.data.libraryId
+        && request.resource.data.keys().hasOnly(['userId','userName','libraryId','libraryName','ownerId'])
+        && request.resource.data.userId == me() && request.resource.data.userName == myName()
+        && request.resource.data.ownerId == get(/databases/$(database)/documents/libraries/$(request.resource.data.libraryId)).data.ownerId
+        && request.resource.data.libraryName == get(/databases/$(database)/documents/libraries/$(request.resource.data.libraryId)).data.name
+        && counted(/databases/$(database)/documents/libraries/$(request.resource.data.libraryId), 'members', 1);
+      allow delete: if active() && resource.data.userId == me()
+        && counted(/databases/$(database)/documents/libraries/$(resource.data.libraryId), 'members', -1);
+    }
+
+    match /follows/{id} {
+      allow read: if signedIn();
+      allow create: if active() && id == me() + '_' + request.resource.data.targetId
+        && request.resource.data.keys().hasOnly(['userId','userName','targetId','targetName'])
+        && request.resource.data.userId == me() && request.resource.data.userName == myName()
+        && request.resource.data.targetId != me()
+        && request.resource.data.targetName == get(/databases/$(database)/documents/users/$(request.resource.data.targetId)).data.name
+        && counted(/databases/$(database)/documents/users/$(request.resource.data.targetId), 'followers', 1);
+      allow delete: if active() && resource.data.userId == me()
+        && counted(/databases/$(database)/documents/users/$(resource.data.targetId), 'followers', -1);
+    }
+
+    match /reports/{id} {
+      allow create: if active()
+        && request.resource.data.userId == me()
+        && request.resource.data.keys().hasOnly(['userId','postId','authorId','reason','commentId'])
+        && str(request.resource.data.reason, 60)
+        && (('commentId' in request.resource.data)
+          ? (id == me() + '_' + request.resource.data.commentId
+             && request.resource.data.authorId == get(/databases/$(database)/documents/posts/$(request.resource.data.postId)/comments/$(request.resource.data.commentId)).data.authorId)
+          : (id == me() + '_' + request.resource.data.postId
+             && request.resource.data.authorId == get(/databases/$(database)/documents/posts/$(request.resource.data.postId)).data.authorId));
+      allow read, delete: if isAdmin();
+    }
+  }
+}
