@@ -10,7 +10,7 @@ final class Links {
     static final Pattern IN_TEXT = Pattern.compile(
             "(?<![\\w@./])(?:https?://|www\\.)[^\\s<>\"'،؛«»]+", Pattern.CASE_INSENSITIVE);
 
-    /** Links that open a profile or a post inside the app. */
+    /** Links that open a profile, a library or a post inside the app. */
     static final Pattern INSIDE = Pattern.compile("khayt://([upl])/([A-Za-z0-9_-]{1,128})");
 
     static String siteName(String domain) {
@@ -19,7 +19,8 @@ final class Links {
                 {"tiktok.com", "تيك توك"}, {"github.com", "غيت هب"},
                 {"vimeo.com", "فيميو"}, {"soundcloud.com", "ساوند كلاود"}, {"spotify.com", "سبوتيفاي"},
                 {"linkedin.com", "لينكدإن"}, {"snapchat.com", "سناب شات"}, {"threads.net", "ثريدز"},
-                {"threads.com", "ثريدز"}, {"wa.me", "واتساب"}, {"twitch.tv", "تويتش"}};
+                {"threads.com", "ثريدز"}, {"wa.me", "واتساب"}, {"twitch.tv", "تويتش"},
+                {"discord.gg", "ديسكورد"}, {"discord.com", "ديسكورد"}};
         for (String[] k : known) {
             if (domain.equals(k[0]) || domain.endsWith("." + k[0])) return k[1];
         }
@@ -50,6 +51,9 @@ final class Links {
             StringBuilder kept = new StringBuilder();
             for (String part : u.substring(q + 1).split("&")) {
                 if (part.isEmpty() || part.matches("(?i)(utm_[a-z_]+|fbclid|gclid|igsh|igshid)(=.*)?")) continue;
+                // YouTube and Spotify add their own share markers.
+                if (u.matches("(?i)https://([a-z]+\\.)?(youtube\\.com|youtu\\.be|spotify\\.com)[/?].*")
+                        && part.matches("(si|feature|pp)(=.*)?")) continue;
                 kept.append(kept.length() == 0 ? '?' : '&').append(part);
             }
             u = u.substring(0, q) + kept;
@@ -69,7 +73,10 @@ final class Links {
     }
 
     static String first(String text) {
-        List<String> found = all(text);
-        return found.isEmpty() ? "" : found.get(0);
+        // Links into the app get their own card, not a web preview.
+        for (String u : all(text)) {
+            if (!INSIDE.matcher(u).lookingAt()) return u;
+        }
+        return "";
     }
 }
