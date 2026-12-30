@@ -155,8 +155,16 @@ public class MainActivity extends Activity {
         header.addView(bar, new LinearLayout.LayoutParams(-1, Ui.dp(this, 62)));
         header.addView(new Chrome.Stitch(this), new LinearLayout.LayoutParams(-1, Ui.dp(this, 16)));
         root.addView(header);
+        net = new Net(this, () -> {
+            if (!stale) return;
+            if (current == null) start();
+            else refresh();
+        });
+        root.addView(net.banner);
 
         ScrollView scroll = new ScrollView(this);
+        scroller = scroll;
+        heading.setOnClickListener(v -> scroll.smoothScrollTo(0, 0));
         body = Ui.column(this);
         body.setPadding(p, p, p, p);
         scroll.addView(body);
@@ -183,6 +191,7 @@ public class MainActivity extends Activity {
         }
         root.addView(nav);
         setContentView(root);
+        watchCrashes();
         if (state == null) takeShared(getIntent());
         start();
     }
@@ -239,6 +248,18 @@ public class MainActivity extends Activity {
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
         if (back.isEmpty()) {
+            if (auth.getCurrentUser() != null && nav.getVisibility() == View.VISIBLE) {
+                if (chosenTab != Chrome.NavItem.HOME) {
+                    choose(Chrome.NavItem.HOME);
+                    tab(this::home);
+                    return;
+                }
+                if (System.currentTimeMillis() - lastBack > 2000) {
+                    lastBack = System.currentTimeMillis();
+                    Ui.toast(this, "اضغط رجوع مرة أخرى للخروج");
+                    return;
+                }
+            }
             super.onBackPressed();
             return;
         }
@@ -248,14 +269,75 @@ public class MainActivity extends Activity {
     }
 
     private void choose(int kind) {
+        chosenTab = kind;
         for (int i = 0; i < items.length; i++) items[i].choose(i == kind);
     }
 
     /** Shows the yarn loader in a container until the task ends, well or badly. */
+    private Net net;
+
+    private android.content.SharedPreferences prefs() {
+        return getSharedPreferences("app", MODE_PRIVATE);
+    }
+
+    /** Keeps the last crash on the phone and offers to copy it at the next start. */
+    private void watchCrashes() {
+        String last = prefs().getString("crash", "");
+        if (!last.isEmpty()) {
+            prefs().edit().remove("crash").apply();
+            new AlertDialog.Builder(this).setTitle("توقف التطبيق في المرة السابقة")
+                    .setMessage("انسخ التقرير وأرسله للمطوّر ليصلح الخلل.")
+                    .setPositiveButton("نسخ التقرير", (d, w) ->
+                            ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                                    .setPrimaryClip(android.content.ClipData.newPlainText("crash", last)))
+                    .setNegativeButton("تجاهل", null).show();
+        }
+        Thread.UncaughtExceptionHandler next = Thread.getDefaultUncaughtExceptionHandler();
+        if (next instanceof Reporter) next = ((Reporter) next).next;
+        Thread.setDefaultUncaughtExceptionHandler(new Reporter(prefs(), next));
+    }
+
+    private static final class Reporter implements Thread.UncaughtExceptionHandler {
+        private final android.content.SharedPreferences store;
+        final Thread.UncaughtExceptionHandler next;
+
+        Reporter(android.content.SharedPreferences store, Thread.UncaughtExceptionHandler next) {
+            this.store = store;
+            this.next = next;
+        }
+
+        @Override
+        public void uncaughtException(Thread t, Throwable e) {
+            String trace = android.util.Log.getStackTraceString(e);
+            store.edit().putString("crash", trace.substring(0, Math.min(trace.length(), 4000))).commit();
+            if (next != null) next.uncaughtException(t, e);
+        }
+    }
+    private ScrollView scroller;
+    private int chosenTab = Chrome.NavItem.HOME;
+    private long lastBack;
+    private boolean stale; // the screen failed to load and should be tried again
+
+    @Override
+    protected void onDestroy() {
+        if (net != null) net.stop();
+        super.onDestroy();
+    }
+
     private <T> Task<T> loading(Task<T> task, LinearLayout into) {
         View yarn = new Chrome.Loader(this);
         into.addView(yarn);
-        task.addOnCompleteListener(t -> into.removeView(yarn));
+        TextView slow = Ui.text(this, "الاتصال بطيء، ما زلنا نحاول…", 14, false);
+        slow.setGravity(Gravity.CENTER);
+        Runnable warn = () -> {
+            if (!task.isComplete()) into.addView(slow);
+        };
+        into.postDelayed(warn, 8000);
+        task.addOnCompleteListener(t -> {
+            into.removeCallbacks(warn);
+            into.removeView(yarn);
+            into.removeView(slow);
+        });
         return task;
     }
 
@@ -275,12 +357,16 @@ public class MainActivity extends Activity {
     private int clear() {
         header.setVisibility(View.VISIBLE);
         heading.setText("");
+        ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                .hideSoftInputFromWindow(body.getWindowToken(), 0);
+        if (scroller != null) scroller.scrollTo(0, 0);
         body.removeAllViews();
+        stale = false;
         return ++screen;
     }
 
     private void fail(Exception e) {
-        Ui.toast(this, "تعذر التنفيذ: " + e.getLocalizedMessage());
+        Ui.toast(this, Net.explain(e));
     }
 
     // ---------- account ----------
@@ -333,8 +419,9 @@ public class MainActivity extends Activity {
 
     private void offline(Exception e) {
         clear();
-        body.addView(Ui.text(this, "تعذر الاتصال: " + e.getLocalizedMessage(), 16, false));
-        body.addView(Ui.button(this, "إعادة المحاولة", v -> start()));
+        stale = true;
+        body.addView(Ui.text(this, Net.explain(e), 16, false));
+        body.addView(Ui.primary(this, "إعادة المحاولة", v -> start()));
         body.addView(Ui.button(this, "تسجيل الخروج", v -> logout()));
     }
 
@@ -356,7 +443,8 @@ public class MainActivity extends Activity {
         EditText pass = password();
         body.addView(mail);
         body.addView(pass);
-        body.addView(Ui.button(this, "دخول", v -> {
+        body.addView(reveal(pass));
+        body.addView(Ui.primary(this, "دخول", v -> {
             String m = val(mail), p = pass.getText().toString();
             if (m.isEmpty() || p.isEmpty()) {
                 Ui.toast(this, "اكتب البريد وكلمة المرور");
@@ -389,7 +477,8 @@ public class MainActivity extends Activity {
         EditText pass = password();
         body.addView(mail);
         body.addView(pass);
-        body.addView(Ui.button(this, "التالي", v -> {
+        body.addView(reveal(pass));
+        body.addView(Ui.primary(this, "التالي", v -> {
             String m = val(mail), p = pass.getText().toString();
             if (m.isEmpty() || p.length() < 8) {
                 Ui.toast(this, "البريد مطلوب وكلمة المرور 8 أحرف على الأقل");
@@ -423,7 +512,7 @@ public class MainActivity extends Activity {
         body.addView(library);
         body.addView(Ui.text(this, RULES, 14, false));
         body.addView(agree);
-        body.addView(Ui.button(this, "إنشاء الحساب", v -> {
+        body.addView(Ui.primary(this, "إنشاء الحساب", v -> {
             if (val(name).isEmpty() || val(library).isEmpty() || !agree.isChecked()) {
                 Ui.toast(this, "أكمل الحقول ووافق على القوانين");
                 return;
@@ -460,11 +549,11 @@ public class MainActivity extends Activity {
     private void home() {
         clear();
         heading.setText("الرئيسية");
-        body.addView(Ui.button(this, "✎ منشور جديد", v -> open(() -> compose(null))));
-        LinearLayout find = Ui.row(this);
-        find.addView(Ui.small(this, "🔍 بحث في المنشورات", v -> searchDialog()));
-        find.addView(Ui.small(this, "👥 اكتشف الحسابات", v -> open(() -> discover(""))));
-        body.addView(find);
+        body.addView(Ui.grid(this,
+                Ui.primary(this, "✎ منشور جديد", v -> open(() -> compose(null))),
+                Ui.menu(this, "استكشاف",
+                        "بحث في المنشورات", (Runnable) this::searchDialog,
+                        "اكتشف الحسابات", (Runnable) () -> open(() -> discover("")))));
         body.addView(choices(new String[]{"الكل", "متابعاتي"}, followingOnly ? 1 : 0, i -> {
             if (followingOnly && i == 1) linksChanged(); // pressing again reloads the lists
             followingOnly = i == 1;
@@ -479,7 +568,8 @@ public class MainActivity extends Activity {
         LinearLayout row = Ui.row(this);
         for (int i = 0; i < names.length; i++) {
             final int n = i;
-            row.addView(Ui.small(this, (i == chosen ? "● " : "") + names[i], v -> pick.accept(n)));
+            row.addView(i == chosen ? Ui.smallOn(this, names[i], v -> pick.accept(n))
+                    : Ui.small(this, names[i], v -> pick.accept(n)));
         }
         return row;
     }
@@ -736,7 +826,10 @@ public class MainActivity extends Activity {
             for (DocumentSnapshot d : snap) {
                 if (!blocked.contains(str(d, "authorId"))) list.addView(postCard(d));
             }
-            if (after == null && snap.isEmpty()) list.addView(Ui.text(this, "لا توجد منشورات بعد", 15, false));
+            if (after == null && snap.isEmpty()) {
+                if (snap.getMetadata().isFromCache()) retry(q, after, list, s, "لا توجد منشورات محفوظة على الهاتف");
+                else list.addView(Ui.text(this, "لا توجد منشورات بعد", 15, false));
+            }
             if (snap.size() == PAGE) {
                 DocumentSnapshot last = snap.getDocuments().get(PAGE - 1);
                 list.addView(Ui.button(this, "المزيد", v -> {
@@ -744,10 +837,32 @@ public class MainActivity extends Activity {
                     page(q, last, list, s);
                 }));
             }
-        }).addOnFailureListener(this::fail);
+        }).addOnFailureListener(e -> {
+            if (s == screen) retry(q, after, list, s, Net.explain(e));
+        });
+    }
+
+    /** Says what went wrong where the posts should be, with a way to try again. */
+    private void retry(Query q, DocumentSnapshot after, LinearLayout list, int s, String why) {
+        stale = true;
+        LinearLayout box = Ui.column(this);
+        box.addView(Ui.text(this, why, 15, false));
+        box.addView(Ui.primary(this, "إعادة المحاولة", v -> {
+            list.removeView(box);
+            page(q, after, list, s);
+        }));
+        list.addView(box);
     }
 
     private View postCard(DocumentSnapshot d) {
+        try {
+            return buildPost(d);
+        } catch (RuntimeException e) {
+            return Ui.text(this, "تعذر عرض هذا المنشور", 13, false);
+        }
+    }
+
+    private View buildPost(DocumentSnapshot d) {
         String id = d.getId();
         String author = str(d, "authorId");
         String authorName = str(d, "authorName");
@@ -759,7 +874,7 @@ public class MainActivity extends Activity {
 
         LinearLayout card = Ui.card(this);
         LinearLayout head = Ui.row(this);
-        head.addView(avatar(author, 40));
+        head.addView(authorWithLibrary(author, libId, libName));
         head.setGravity(Gravity.CENTER_VERTICAL);
         TextView who = Ui.text(this, "  " + authorName + "\n  في " + libName + ago(d.getDate("createdAt")), 13, true);
         String[] names = {authorName, libName}; // the stored copies until the current names arrive
@@ -781,8 +896,9 @@ public class MainActivity extends Activity {
         head.addView(menu);
         head.setOnClickListener(v -> open(() -> profile(author)));
         card.addView(head);
+        if (Boolean.TRUE.equals(d.getBoolean("ai"))) card.addView(aiBadge());
         if (!title.isEmpty()) card.addView(Ui.text(this, title, 18, true));
-        TextView content = Ui.text(this, text, 16, false);
+        TextView content = Ui.text(this, text, prefs().getInt("font", 16), false);
         content.setMaxLines(8);
         boolean[] tappedLink = {false};
         linkify(content, text, tappedLink);
@@ -790,10 +906,24 @@ public class MainActivity extends Activity {
             if (tappedLink[0]) tappedLink[0] = false;
             else content.setMaxLines(content.getMaxLines() == 8 ? Integer.MAX_VALUE : 8);
         });
+        content.setOnLongClickListener(v -> {
+            ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                    .setPrimaryClip(android.content.ClipData.newPlainText("خيط", Inline.plain(text)));
+            Ui.toast(this, "نُسخ النص");
+            return true;
+        });
+        if (text.length() > 1000) {
+            card.addView(Ui.text(this, "وقت القراءة بالدقائق: " + (text.length() / 1000 + 1), 12, false));
+        }
         card.addView(content);
 
         String link = str(d, "link");
         if (!LinkPreview.domain(link).isEmpty()) card.addView(linkCard(d, link));
+        java.util.regex.Matcher in = Links.INSIDE.matcher(text);
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        while (seen.size() < 2 && in.find()) {
+            if (seen.add(in.group())) card.addView(insideCard(in.group(1), in.group(2)));
+        }
         String quoteId = str(d, "quoteId");
         if (!quoteId.isEmpty()) card.addView(quoteBox(quoteId));
 
@@ -853,6 +983,23 @@ public class MainActivity extends Activity {
     }
 
     /** The quoted post is always read from the original, so nobody can put words in its author's mouth. */
+    /** The mark on a post its author declared as written with AI. */
+    private View aiBadge() {
+        TextView t = Ui.label(this, "✦ مكتوب بالذكاء الاصطناعي", 12, true);
+        int violet = android.graphics.Color.rgb(94, 53, 177);
+        t.setText(Icons.text(this, "✦ مكتوب بالذكاء الاصطناعي", violet));
+        t.setTextColor(violet);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(android.graphics.Color.rgb(237, 231, 246));
+        bg.setCornerRadius(Ui.dp(this, 10));
+        t.setBackground(bg);
+        t.setPadding(Ui.dp(this, 10), Ui.dp(this, 3), Ui.dp(this, 10), Ui.dp(this, 3));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.setMargins(0, Ui.dp(this, 6), 0, Ui.dp(this, 2));
+        t.setLayoutParams(lp);
+        return t;
+    }
+
     private View quoteBox(String quoteId) {
         LinearLayout box = Ui.card(this);
         TextView words = Ui.text(this, "…", 14, false);
@@ -867,6 +1014,7 @@ public class MainActivity extends Activity {
                 words.setText(Icons.text(this, "❝ " + bodyOf(q) + "\n— " + str(q, "authorName"), Ui.BLUE));
                 Names.user(str(q, "authorId"), n -> words.setText(Icons.text(this, "❝ " + bodyOf(q) + "\n— " + n, Ui.BLUE)));
                 box.setOnClickListener(v -> open(() -> comments(quoteId)));
+                if (Boolean.TRUE.equals(q.getBoolean("ai"))) box.addView(aiBadge(), 0);
             }
         }).addOnFailureListener(e -> words.setText("تعذر تحميل الاقتباس"));
         return box;
@@ -1056,6 +1204,14 @@ public class MainActivity extends Activity {
             } catch (IOException | RuntimeException e) {
                 // The card will show the site's name only.
             }
+            String still = Media.youtubeStill(url);
+            if (image == null && !still.isEmpty()) {
+                try {
+                    image = thumbnail(LinkPreview.download(still));
+                } catch (IOException | RuntimeException e) {
+                    // No picture: the coloured strip stands in.
+                }
+            }
             String foundTitle = title;
             byte[] foundImage = image;
             runOnUiThread(() -> {
@@ -1072,12 +1228,68 @@ public class MainActivity extends Activity {
                 (decoder, info, src) -> {
                     decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
                     int w = info.getSize().getWidth(), h = info.getSize().getHeight();
-                    float k = Math.min(1f, 480f / Math.max(w, h));
+                    float k = Math.min(1f, 800f / Math.max(w, h));
                     decoder.setTargetSize(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
                 });
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        full.compress(Bitmap.CompressFormat.WEBP, 60, out);
-        return out.size() < 40000 ? out.toByteArray() : null;
+        return fit(full, 90000);
+    }
+
+    /** The sharpest WebP of a picture that stays under the limit of the rules. */
+    private static byte[] fit(Bitmap picture, int limit) {
+        while (true) {
+            for (int quality = 90; quality >= 60; quality -= 10) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                picture.compress(Bitmap.CompressFormat.WEBP, quality, out);
+                if (out.size() < limit) return out.toByteArray();
+            }
+            picture = Bitmap.createScaledBitmap(picture, Math.max(1, picture.getWidth() * 4 / 5),
+                    Math.max(1, picture.getHeight() * 4 / 5), true);
+        }
+    }
+
+    /** A card for a khayt:// link to an account, a library or a post. */
+    private View insideCard(String kind, String id) {
+        if (kind.equals("p")) return quoteBox(id);
+        boolean person = kind.equals("u");
+        LinearLayout box = Ui.card(this);
+        LinearLayout line = Ui.row(this);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView picture;
+        if (person) {
+            picture = avatar(id, 40);
+        } else {
+            picture = new ImageView(this);
+            picture.setImageResource(R.drawable.ic_app);
+            picture.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            picture.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)));
+            cover(id, picture::setImageBitmap);
+        }
+        line.addView(picture);
+        String what = person ? "حساب في خيط" : "مكتبة في خيط";
+        TextView words = Ui.text(this, what, 14, true);
+        words.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+        if (person) Names.user(id, n -> words.setText(n + "\n" + what));
+        else Names.library(id, n -> words.setText(n + "\n" + what));
+        line.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        box.addView(line);
+        box.setOnClickListener(v -> open(() -> {
+            if (person) profile(id);
+            else library(id);
+        }));
+        return box;
+    }
+
+    /** The colour a well-known site is recognised by, or the app's blue. */
+    private static int siteColor(String domain) {
+        String[][] known = {{"youtube.com", "#C4001A"}, {"youtu.be", "#C4001A"}, {"x.com", "#111111"},
+                {"instagram.com", "#B0246B"}, {"facebook.com", "#0B57C4"}, {"t.me", "#12689A"},
+                {"tiktok.com", "#111111"}, {"github.com", "#24292F"}, {"vimeo.com", "#0A6C8F"},
+                {"soundcloud.com", "#B84300"}, {"spotify.com", "#137A3A"}, {"linkedin.com", "#0A66C2"},
+                {"wa.me", "#0F7A55"}, {"twitch.tv", "#6B34C9"}};
+        for (String[] k : known) {
+            if (domain.equals(k[0]) || domain.endsWith("." + k[0])) return android.graphics.Color.parseColor(k[1]);
+        }
+        return Ui.BLUE;
     }
 
     private View linkCard(DocumentSnapshot d, String url) {
@@ -1088,27 +1300,69 @@ public class MainActivity extends Activity {
             ImageView image = new ImageView(this);
             image.setImageBitmap(BitmapFactory.decodeByteArray(bytes, 0, bytes.length));
             image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            box.addView(image, new LinearLayout.LayoutParams(-1, Ui.dp(this, 150)));
+            android.graphics.drawable.GradientDrawable round = new android.graphics.drawable.GradientDrawable();
+            round.setCornerRadius(Ui.dp(this, 10));
+            image.setBackground(round);
+            image.setClipToOutline(true);
+            box.addView(image, new LinearLayout.LayoutParams(-1, Ui.dp(this, 170)));
+        }
+        String siteDomain = LinkPreview.domain(url), known = Links.siteName(siteDomain);
+        // A known site without a picture still gets a face of its own.
+        if (picture == null && !known.isEmpty()) {
+            TextView face = Ui.text(this, known, 20, true);
+            face.setGravity(Gravity.CENTER);
+            face.setTextColor(android.graphics.Color.WHITE);
+            android.graphics.drawable.GradientDrawable fill = new android.graphics.drawable.GradientDrawable();
+            fill.setColor(siteColor(siteDomain));
+            fill.setCornerRadius(Ui.dp(this, 10));
+            face.setBackground(fill);
+            box.addView(face, new LinearLayout.LayoutParams(-1, Ui.dp(this, 70)));
+        }
+        String media = Media.kind(url);
+        if (!media.isEmpty()) {
+            TextView chip = Ui.text(this, media, 13, true);
+            chip.setTextColor(siteColor(siteDomain));
+            box.addView(chip);
         }
         String title = str(d, "linkTitle");
-        if (!title.isEmpty()) box.addView(Ui.text(this, title, 15, true));
+        if (!title.isEmpty()) {
+            TextView heading2 = Ui.text(this, title, 15, true);
+            heading2.setMaxLines(2);
+            heading2.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            box.addView(heading2);
+        }
         // The site's name is always worked out from the address itself.
-        TextView site = Ui.label(this, "🔗 " + LinkPreview.domain(url), 13, false);
-        site.setTextColor(Ui.BLUE);
+        String domain = LinkPreview.domain(url), name = Links.siteName(domain);
+        TextView site = Ui.label(this, "🔗 " + (name.isEmpty() ? domain : name + "  |  " + domain), 13, false);
+        site.setTextColor(siteColor(domain));
         box.addView(site);
+        if (!LinkGuard.warning(url).isEmpty()) {
+            TextView careful = Ui.text(this, "تحقق من الرابط قبل فتحه", 12, true);
+            careful.setTextColor(android.graphics.Color.rgb(154, 91, 0));
+            box.addView(careful);
+        }
         box.setOnClickListener(v -> openLink(url));
         box.setOnLongClickListener(v -> copyLink(url));
         return box;
     }
 
+    /** Shows where a link leads, warns if it looks risky, then opens, copies or shares it. */
     private void openLink(String url) {
-        confirm("فتح هذا الرابط؟\n" + url, () -> {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-            } catch (ActivityNotFoundException e) {
-                Ui.toast(this, "لا يوجد متصفح");
-            }
-        });
+        String domain = LinkPreview.domain(url);
+        String warning = LinkGuard.warning(url);
+        new AlertDialog.Builder(this)
+                .setTitle(domain.isEmpty() ? "رابط" : domain)
+                .setMessage((warning.isEmpty() ? "" : "تنبيه: " + warning + "\n\n") + url)
+                .setPositiveButton(warning.isEmpty() ? "فتح" : "فتح رغم التنبيه", (x, w) -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                    } catch (ActivityNotFoundException e) {
+                        Ui.toast(this, "لا يوجد متصفح");
+                    }
+                })
+                .setNeutralButton("نسخ", (x, w) -> copyLink(url))
+                .setNegativeButton("مشاركة", (x, w) -> shareLink(url))
+                .show();
     }
 
     private static String telegramText(String title, String text, String author) {
@@ -1184,8 +1438,8 @@ public class MainActivity extends Activity {
             return;
         }
         if (url.startsWith("https://")) {
-            // The address is not visible, so say where it leads before going.
-            confirm("فتح " + LinkPreview.domain(url) + "؟", () -> openLink(url));
+            // The address is not visible; the dialog says where it leads before going.
+            openLink(url);
             return;
         }
         String value = LinkKinds.value(url);
@@ -1305,13 +1559,22 @@ public class MainActivity extends Activity {
             Spinner lib = new Spinner(this);
             lib.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
             for (int i = 0; i < mine.size(); i++) {
-                if (mine.get(i).getId().equals(into)) lib.setSelection(i);
+                if (mine.get(i).getId().equals(into != null ? into : prefs().getString("lastLib", ""))) lib.setSelection(i);
             }
             EditText title = limit(Ui.input(this, "العنوان (اختياري)", false), 100);
             EditText text = limit(Ui.input(this, "اكتب أو الصق نصك… ويمكنك لصق رابط https", true), 40000);
             body.addView(lib);
             body.addView(title);
             body.addView(text);
+            TextView count = Ui.text(this, "0 / 40000", 12, false);
+            text.addTextChangedListener(new TextWatcher() {
+                public void beforeTextChanged(CharSequence c, int a, int b, int n) { }
+                public void onTextChanged(CharSequence c, int a, int b, int n) { count.setText(c.length() + " / 40000");
+                    count.setTextColor(c.length() > 38000 ? android.graphics.Color.RED : android.graphics.Color.GRAY);
+                }
+                public void afterTextChanged(Editable e) { }
+            });
+            body.addView(count);
             body.addView(ComposeTools.bar(this, title, text));
             LinearLayout slot = Ui.column(this);
             body.addView(slot);
@@ -1340,12 +1603,19 @@ public class MainActivity extends Activity {
             }
             livePreview(text, slot, card, state);
             if (quoteId != null) body.addView(quoteBox(quoteId));
+            CheckBox byAi = new CheckBox(this);
+            byAi.setText("مكتوب بالذكاء الاصطناعي");
+            body.addView(byAi);
             CheckBox toChannel = new CheckBox(this);
             toChannel.setText("انشر أيضاً في قناتي على تيليغرام");
             if (Telegram.linked(this, uid)) body.addView(toChannel);
-            body.addView(Ui.button(this, "نشر", v -> {
+            body.addView(Ui.primary(this, "نشر", v -> {
                 if (val(text).isEmpty()) {
                     Ui.toast(this, "النص فارغ");
+                    return;
+                }
+                if (!net.online) {
+                    Ui.toast(this, "لا يوجد اتصال. أبقِ هذه الشاشة وانشر عند عودة الإنترنت");
                     return;
                 }
                 v.setEnabled(false);
@@ -1353,6 +1623,7 @@ public class MainActivity extends Activity {
                 Map<String, Object> m = new HashMap<>();
                 m.put("authorId", uid);
                 m.put("authorName", myName);
+                prefs().edit().putString("lastLib", l.getId()).apply();
                 m.put("libraryId", l.getId());
                 m.put("libraryName", str(l, "name"));
                 m.put("title", val(title));
@@ -1360,6 +1631,7 @@ public class MainActivity extends Activity {
                 m.put("likes", 0);
                 m.put("reposts", 0);
                 m.put("comments", 0);
+                if (byAi.isChecked()) m.put("ai", true);
                 if (quoteId != null) m.put("quoteId", quoteId);
                 m.put("createdAt", FieldValue.serverTimestamp());
                 String id = (9999999999999L - System.currentTimeMillis()) + "_"
@@ -1406,11 +1678,26 @@ public class MainActivity extends Activity {
             String owner = str(p, "authorId");
             body.addView(postCard(p));
             EditText text = limit(Ui.input(this, "اكتب تعليقاً…", false), 1000);
+            text.setText(prefs().getString("comment_" + postId, ""));
+            text.addTextChangedListener(new TextWatcher() {
+                public void beforeTextChanged(CharSequence c, int a, int b, int n) { }
+                public void onTextChanged(CharSequence c, int a, int b, int n) { }
+                public void afterTextChanged(Editable e) {
+                    prefs().edit().putString("comment_" + postId, e.toString()).apply();
+                }
+            });
             body.addView(text);
-            body.addView(Ui.button(this, "إرسال", v -> {
+            body.addView(Ui.primary(this, "إرسال", v -> {
                 if (val(text).isEmpty()) return;
+                if (!net.online) {
+                    Ui.toast(this, "لا يوجد اتصال. تعليقك محفوظ");
+                    return;
+                }
                 v.setEnabled(false);
-                sendComment(post, val(text), null).addOnSuccessListener(r -> refresh()).addOnFailureListener(e -> {
+                sendComment(post, val(text), null).addOnSuccessListener(r -> {
+                    prefs().edit().remove("comment_" + postId).apply();
+                    refresh();
+                }).addOnFailureListener(e -> {
                     v.setEnabled(true);
                     fail(e);
                 });
@@ -1495,7 +1782,7 @@ public class MainActivity extends Activity {
     private void libraries() {
         int s = clear();
         heading.setText("المكتبات");
-        body.addView(Ui.button(this, "+ مكتبة جديدة", v -> createLibrary()));
+        body.addView(Ui.primary(this, "+ مكتبة جديدة", v -> createLibrary()));
         body.addView(choices(new String[]{"الأكثر انضماماً", "مكتباتي", "انضماماتي"}, libTab, i -> {
             libTab = i;
             refresh();
@@ -1650,15 +1937,7 @@ public class MainActivity extends Activity {
             }
             if (!str(d, "about").isEmpty()) body.addView(Ui.text(this, str(d, "about"), 15, false));
             if (owner.equals(uid)) {
-                body.addView(Ui.button(this, "✎ منشور في هذه المكتبة", v -> open(() -> compose(null, id))));
-                LinearLayout manage = Ui.row(this);
-                manage.addView(Ui.small(this, "تعديل", v -> LibraryTools.edit(this, d, this::refresh)));
-                manage.addView(Ui.small(this, "الصورة", v -> {
-                    coverTarget = id;
-                    pickImage(PICK_LIBRARY);
-                }));
-                manage.addView(Ui.small(this, "حذف", v -> LibraryTools.delete(this, d, this::onBackPressed)));
-                body.addView(manage);
+                body.addView(Ui.primary(this, "✎ منشور في هذه المكتبة", v -> open(() -> compose(null, id))));
             }
             Button by = Ui.button(this, "صاحبها: " + str(d, "ownerName"), v -> open(() -> profile(owner)));
             body.addView(by);
@@ -1666,18 +1945,30 @@ public class MainActivity extends Activity {
             String terms = str(d, "terms");
             boolean approval = Boolean.TRUE.equals(d.getBoolean("approval"));
             if (!terms.isEmpty()) body.addView(Ui.label(this, "📜 شروط الانضمام\n" + terms, 14, false));
-            if (!owner.equals(uid)) {
-                joinSection(d, s);
-            } else {
-                body.addView(Ui.button(this, "📜 شروط الانضمام", v -> editTerms(d)));
-                if (approval) body.addView(Ui.button(this, "طلبات الانضمام", v -> open(() -> requests(id))));
-            }
-            body.addView(Ui.button(this, "المنضمون", v -> open(() -> {
+            Runnable joined = () -> open(() -> {
                 if (owner.equals(uid)) members(id);
                 else people(db.collection("memberships").whereEqualTo("libraryId", id), "userName", "userId");
-            })));
-            body.addView(Ui.button(this, "مشاركة المكتبة",
-                    v -> shareLink(str(d, "name") + " في خيط\nkhayt://l/" + id)));
+            });
+            Runnable share = () -> shareLink(str(d, "name") + " في خيط\nkhayt://l/" + id);
+            if (!owner.equals(uid)) {
+                joinSection(d, s);
+                body.addView(Ui.grid(this, Ui.button(this, "المنضمون", v -> joined.run()),
+                        Ui.button(this, "مشاركة المكتبة", v -> share.run())));
+            } else {
+                Button people = approval
+                        ? Ui.menu(this, "الأعضاء", "المنضمون", joined,
+                                "طلبات الانضمام", (Runnable) () -> open(() -> requests(id)))
+                        : Ui.button(this, "المنضمون", v -> joined.run());
+                body.addView(Ui.grid(this, people, Ui.menu(this, "إدارة المكتبة",
+                        "مشاركة المكتبة", share,
+                        "تعديل", (Runnable) () -> LibraryTools.edit(this, d, this::refresh),
+                        "الصورة", (Runnable) () -> {
+                            coverTarget = id;
+                            pickImage(PICK_LIBRARY);
+                        },
+                        "شروط الانضمام", (Runnable) () -> editTerms(d),
+                        "حذف المكتبة", (Runnable) () -> LibraryTools.delete(this, d, this::onBackPressed))));
+            }
             libraryStickers(id, owner, s);
             if (!str(d, "pinned").isEmpty()) pinned(id, str(d, "pinned"), owner.equals(uid), s);
             feed(db.collection("posts").whereEqualTo("libraryId", id));
@@ -1843,7 +2134,7 @@ public class MainActivity extends Activity {
             for (DocumentSnapshot r : page) {
                 String user = r.getId();
                 LinearLayout card = personCard(user, str(r, "userName"), "يطلب الانضمام");
-                card.addView(Ui.button(this, "قبول", v -> lib.get().addOnSuccessListener(d -> {
+                card.addView(Ui.primary(this, "قبول", v -> lib.get().addOnSuccessListener(d -> {
                     if (num(r, "accepted") != num(d, "termsVersion")) {
                         Ui.toast(this, "تغيرت الشروط، على صاحب الطلب إرساله من جديد");
                         return;
@@ -1855,7 +2146,7 @@ public class MainActivity extends Activity {
                     b.delete(r.getReference());
                     b.commit().addOnSuccessListener(x -> refresh()).addOnFailureListener(this::fail);
                 }).addOnFailureListener(this::fail)));
-                card.addView(Ui.button(this, "رفض", v -> r.getReference().delete()
+                card.addView(Ui.danger(this, "رفض", v -> r.getReference().delete()
                         .addOnSuccessListener(x -> refresh()).addOnFailureListener(this::fail)));
                 list.addView(card);
             }
@@ -1873,7 +2164,7 @@ public class MainActivity extends Activity {
             for (DocumentSnapshot m : page) {
                 String user = str(m, "userId");
                 LinearLayout card = personCard(user, str(m, "userName"), "عضو");
-                card.addView(Ui.button(this, "إزالة", v -> confirm("إزالة هذا العضو؟", () -> {
+                card.addView(Ui.danger(this, "إزالة", v -> confirm("إزالة هذا العضو؟", () -> {
                     WriteBatch b = db.batch();
                     b.delete(m.getReference());
                     b.update(db.collection("libraries").document(libId),
@@ -1893,7 +2184,9 @@ public class MainActivity extends Activity {
         link.get().addOnSuccessListener(l -> {
             if (s != screen) return;
             boolean on = l.exists();
-            slot.addView(Ui.button(this, on ? leave : join, v -> {
+            Button act = on ? Ui.button(this, leave, null) : Ui.primary(this, join, null);
+            slot.addView(act);
+            act.setOnClickListener(v -> {
                 v.setEnabled(false);
                 WriteBatch b = db.batch();
                 if (on) b.delete(link);
@@ -1906,7 +2199,7 @@ public class MainActivity extends Activity {
                     v.setEnabled(true);
                     fail(e);
                 });
-            }));
+            });
         });
     }
 
@@ -1982,13 +2275,12 @@ public class MainActivity extends Activity {
                 TextView row = Ui.label(this, "🔗 " + (label.isEmpty() ? (Links.siteName(LinkPreview.domain(url)).isEmpty() ? ""
                         : Links.siteName(LinkPreview.domain(url)) + " — ") : label + " — ")
                         + LinkPreview.domain(url), 15, true);
-                row.setTextColor(Ui.BLUE);
+                row.setTextColor(siteColor(LinkPreview.domain(url)));
                 row.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
                 row.setOnClickListener(v -> openLink(url));
                 row.setOnLongClickListener(v -> copyLink(url));
                 identity.addView(row);
             }
-            if (me) identity.addView(Ui.button(this, "تعديل المعلومات والروابط", v -> open(this::editProfile)));
             Art.Knots knots = new Art.Knots(this, "المتابعون", "المكتبات", "المنضمون");
             knots.set(0, num(d, "followers"));
             identity.addView(knots);
@@ -1996,9 +2288,20 @@ public class MainActivity extends Activity {
             LinearLayout phone = Ui.column(this);
             body.addView(phone);
             Phone.show(this, id, me, phone);
-            if (me) body.addView(Ui.button(this, "رقم الهاتف", v -> open(this::editPhone)));
-            body.addView(Ui.button(this, "مشاركة الحساب",
-                    v -> shareLink(str(d, "name") + " في خيط\nkhayt://u/" + id)));
+            StringBuilder card = new StringBuilder(str(d, "name") + " في خيط\nkhayt://u/" + id);
+            for (Map<?, ?> l : linksOf(d)) {
+                String address = String.valueOf(l.get("url"));
+                if (!LinkPreview.domain(address).isEmpty()) card.append("\n").append(address);
+            }
+            Runnable share = () -> shareLink(card.toString());
+            if (me) {
+                body.addView(Ui.menu(this, "حسابي",
+                        "تعديل المعلومات والروابط", (Runnable) () -> open(this::editProfile),
+                        "رقم الهاتف", (Runnable) () -> open(this::editPhone),
+                        "مشاركة الحساب", share));
+            } else {
+                body.addView(Ui.button(this, "مشاركة الحساب", v -> share.run()));
+            }
 
             if (!me) {
                 Map<String, Object> m = new HashMap<>();
@@ -2012,7 +2315,7 @@ public class MainActivity extends Activity {
                     body.addView(Ui.button(this, "إلغاء الحظر", v -> unblock(id)));
                 }
                 if (admin) {
-                    body.addView(Ui.button(this, "إيقاف الحساب", v -> confirm("إيقاف هذا الحساب؟", () -> ban(id))));
+                    body.addView(Ui.danger(this, "إيقاف الحساب", v -> confirm("إيقاف هذا الحساب؟", () -> ban(id))));
                     body.addView(Ui.button(this, "إلغاء الإيقاف", v -> db.collection("banned").document(id).delete()
                             .addOnSuccessListener(r -> Ui.toast(this, "أُلغي الإيقاف"))
                             .addOnFailureListener(this::fail)));
@@ -2094,7 +2397,7 @@ public class MainActivity extends Activity {
                 body.addView(rows[i][0]);
                 body.addView(rows[i][1]);
             }
-            body.addView(Ui.button(this, "حفظ", v -> {
+            body.addView(Ui.primary(this, "حفظ", v -> {
                 List<Map<String, Object>> links = new ArrayList<>();
                 for (EditText[] r : rows) {
                     if (val(r[1]).isEmpty()) continue;
@@ -2156,16 +2459,21 @@ public class MainActivity extends Activity {
         } else if (chosen == 1) {
             feed(db.collection("posts").whereEqualTo("authorId", id), content);
         } else {
-            content.addView(Ui.button(this, "المنضمون إلى المكتبات", v -> open(() -> people(
-                    db.collection("memberships").whereEqualTo("ownerId", id), "userName", "userId"))));
-            content.addView(Ui.button(this, "المتابعون", v -> open(() -> people(
-                    db.collection("follows").whereEqualTo("targetId", id), "userName", "userId"))));
-            if (id.equals(uid)) {
-                content.addView(Ui.button(this, "انضماماتي", v -> open(() -> people(
-                        db.collection("memberships").whereEqualTo("userId", uid), "libraryName", "libraryId"))));
-                content.addView(Ui.button(this, "أتابعهم", v -> open(() -> people(
-                        db.collection("follows").whereEqualTo("userId", uid), "targetName", "targetId"))));
-                content.addView(Ui.button(this, "إعادات النشر", v -> open(this::myReposts)));
+            Runnable members = () -> open(() -> people(
+                    db.collection("memberships").whereEqualTo("ownerId", id), "userName", "userId"));
+            Runnable followers = () -> open(() -> people(
+                    db.collection("follows").whereEqualTo("targetId", id), "userName", "userId"));
+            if (!id.equals(uid)) {
+                content.addView(Ui.menu(this, "الأشخاص",
+                        "المنضمون إلى المكتبات", members, "المتابعون", followers));
+            } else {
+                content.addView(Ui.grid(this, Ui.menu(this, "الأشخاص",
+                        "المنضمون إلى المكتبات", members, "المتابعون", followers,
+                        "انضماماتي", (Runnable) () -> open(() -> people(
+                                db.collection("memberships").whereEqualTo("userId", uid), "libraryName", "libraryId")),
+                        "أتابعهم", (Runnable) () -> open(() -> people(
+                                db.collection("follows").whereEqualTo("userId", uid), "targetName", "targetId"))),
+                        Ui.button(this, "إعادات النشر", v -> open(this::myReposts))));
             }
         }
     }
@@ -2177,6 +2485,7 @@ public class MainActivity extends Activity {
         items.add("قناة تيليغرام");
         items.add("أمان الحساب");
         items.add("المحظورون");
+        items.add("حجم خط القراءة");
         items.add("قوانين خيط");
         if (admin) items.add("لوحة المسؤول");
         items.add("تسجيل الخروج");
@@ -2197,6 +2506,12 @@ public class MainActivity extends Activity {
                 case "تغيير الصورة":
                     pickAvatar();
                     break;
+                case "حجم خط القراءة":
+                    new AlertDialog.Builder(this).setItems(new String[]{"عادي", "كبير", "أكبر"}, (x, n) -> {
+                        prefs().edit().putInt("font", 16 + 3 * n).apply();
+                        refresh();
+                    }).show();
+                    break;
                 case "قوانين خيط":
                     new AlertDialog.Builder(this).setTitle("القوانين").setMessage(RULES)
                             .setPositiveButton("حسناً", null).show();
@@ -2205,7 +2520,7 @@ public class MainActivity extends Activity {
                     open(this::adminPanel);
                     break;
                 default:
-                    logout();
+                    confirm("تسجيل الخروج؟", () -> logout());
             }
         }).show();
     }
@@ -2246,7 +2561,7 @@ public class MainActivity extends Activity {
                     card.addView(reported);
                     db.collection("posts").document(postId).collection("comments").document(commentId).get()
                             .addOnSuccessListener(c -> reported.setText("تعليق: " + str(c, "text")));
-                    card.addView(Ui.button(this, "حذف التعليق", v -> confirm("حذف التعليق؟",
+                    card.addView(Ui.danger(this, "حذف التعليق", v -> confirm("حذف التعليق؟",
                             () -> deleteComment(postId, commentId, r.getReference()))));
                 }
                 String reactionId = str(r, "reactionId");
@@ -2259,7 +2574,7 @@ public class MainActivity extends Activity {
                         if (x.exists()) shot.addView(Reactions.picture(this, x),
                                 new LinearLayout.LayoutParams(Ui.dp(this, 120), Ui.dp(this, 120)));
                     });
-                    card.addView(Ui.button(this, "حذف التفاعل", v -> confirm("حذف التفاعل؟", () -> {
+                    card.addView(Ui.danger(this, "حذف التفاعل", v -> confirm("حذف التفاعل؟", () -> {
                         WriteBatch b = db.batch();
                         b.delete(reaction);
                         b.update(post, "reactions", FieldValue.increment(-1), "lastReaction", reactionId);
@@ -2268,13 +2583,13 @@ public class MainActivity extends Activity {
                     })));
                 }
                 card.addView(Ui.button(this, "عرض المنشور", v -> open(() -> showPost(postId, clear()))));
-                if (commentId.isEmpty() && reactionId.isEmpty()) card.addView(Ui.button(this, "حذف المنشور", v -> confirm("حذف المنشور؟", () -> {
+                if (commentId.isEmpty() && reactionId.isEmpty()) card.addView(Ui.danger(this, "حذف المنشور", v -> confirm("حذف المنشور؟", () -> {
                     WriteBatch b = db.batch();
                     b.delete(db.collection("posts").document(postId));
                     b.delete(r.getReference());
                     b.commit().addOnSuccessListener(x -> refresh()).addOnFailureListener(this::fail);
                 })));
-                card.addView(Ui.button(this, "إيقاف الكاتب", v -> confirm("إيقاف الكاتب؟", () -> ban(author))));
+                card.addView(Ui.danger(this, "إيقاف الكاتب", v -> confirm("إيقاف الكاتب؟", () -> ban(author))));
                 card.addView(Ui.button(this, "تجاهل البلاغ", v -> r.getReference().delete()
                         .addOnSuccessListener(x -> refresh()).addOnFailureListener(this::fail)));
                 body.addView(card);
@@ -2291,6 +2606,46 @@ public class MainActivity extends Activity {
     }
 
     // ---------- avatar ----------
+
+    /** The publisher's picture with the icon of the library the post is in at its corner. */
+    private View authorWithLibrary(String author, String libId, String libName) {
+        FrameLayout box = new FrameLayout(this);
+        box.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 52), Ui.dp(this, 48)));
+        box.addView(avatar(author, 40), new FrameLayout.LayoutParams(
+                Ui.dp(this, 40), Ui.dp(this, 40), Gravity.TOP | Gravity.START));
+
+        android.graphics.drawable.GradientDrawable ring = new android.graphics.drawable.GradientDrawable();
+        ring.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        ring.setColor(Ui.BLUE);
+        ring.setStroke(Ui.dp(this, 2), android.graphics.Color.WHITE);
+        FrameLayout badge = new FrameLayout(this);
+        badge.setBackground(ring);
+        badge.setContentDescription("مكتبة " + libName);
+        // The first letter stands in for a library without a picture.
+        TextView letter = new TextView(this);
+        letter.setText(libName.isEmpty() ? "" : libName.substring(0, Character.charCount(libName.codePointAt(0))));
+        letter.setTextColor(android.graphics.Color.WHITE);
+        letter.setTextSize(11);
+        letter.setGravity(Gravity.CENTER);
+        badge.addView(letter, new FrameLayout.LayoutParams(-1, -1));
+        ImageView picture = new ImageView(this);
+        picture.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        picture.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setOval(0, 0, view.getWidth(), view.getHeight());
+            }
+        });
+        picture.setClipToOutline(true);
+        FrameLayout.LayoutParams inside = new FrameLayout.LayoutParams(-1, -1);
+        inside.setMargins(Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2));
+        badge.addView(picture, inside);
+        cover(libId, picture::setImageBitmap);
+        badge.setOnClickListener(v -> open(() -> library(libId)));
+        box.addView(badge, new FrameLayout.LayoutParams(
+                Ui.dp(this, 26), Ui.dp(this, 26), Gravity.BOTTOM | Gravity.END));
+        return box;
+    }
 
     private ImageView avatar(String id, int size) {
         ImageView v = new ImageView(this);
@@ -2339,10 +2694,10 @@ public class MainActivity extends Activity {
                     Reactions.send(this, uid, myName, reactionPost, picture, reactionDone);
                 }
             } else if (request == PICK_AVATAR) {
-                upload(data.getData(), 128, "avatars", uid, avatars);
+                upload(data.getData(), 384, "avatars", uid, avatars);
             } else if (request == PICK_LIBRARY && coverTarget != null) {
                 noCover.remove(coverTarget);
-                upload(data.getData(), 256, "libraryImages", coverTarget, covers);
+                upload(data.getData(), 512, "libraryImages", coverTarget, covers);
             }
         } catch (IOException e) {
             fail(e);
@@ -2362,10 +2717,8 @@ public class MainActivity extends Activity {
         Bitmap square = Bitmap.createBitmap(full, (full.getWidth() - side) / 2,
                 (full.getHeight() - side) / 2, side, side);
         Bitmap small = Bitmap.createScaledBitmap(square, size, size, true);
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        small.compress(Bitmap.CompressFormat.WEBP, 70, out);
         Map<String, Object> m = new HashMap<>();
-        m.put("data", Blob.fromBytes(out.toByteArray()));
+        m.put("data", Blob.fromBytes(fit(small, collection.equals("avatars") ? 90000 : 150000)));
         db.collection(collection).document(id).set(m).addOnSuccessListener(r -> {
             cache.put(id, small);
             refresh();
@@ -2392,6 +2745,16 @@ public class MainActivity extends Activity {
         EditText e = Ui.input(this, "البريد الإلكتروني", false);
         e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
         return e;
+    }
+
+    private CheckBox reveal(EditText pass) {
+        CheckBox box = new CheckBox(this);
+        box.setText("إظهار كلمة المرور");
+        box.setOnCheckedChangeListener((v, on) -> {
+            pass.setTransformationMethod(on ? null : android.text.method.PasswordTransformationMethod.getInstance());
+            pass.setSelection(pass.length());
+        });
+        return box;
     }
 
     private EditText password() {
