@@ -60,7 +60,7 @@ final class LibraryTools {
 
     /** Pins a post at the top of its library; an empty id removes the pin. */
     static void pin(Activity a, String libraryId, String postId, Runnable done) {
-        FirebaseFirestore.getInstance().collection("libraries").document(libraryId).update("pinned", postId)
+        Accounts.db().collection("libraries").document(libraryId).update("pinned", postId)
                 .addOnSuccessListener(r -> {
                     Ui.toast(a, postId.isEmpty() ? "أُلغي التثبيت" : "ثُبّت المنشور في المكتبة");
                     done.run();
@@ -70,7 +70,7 @@ final class LibraryTools {
 
     /** Moves one of my posts to another of my libraries. */
     static void move(Activity a, String uid, String postId, String from, Runnable done) {
-        FirebaseFirestore db = FirebaseFirestore.getInstance();
+        FirebaseFirestore db = Accounts.db();
         db.collection("libraries").whereEqualTo("ownerId", uid).get().addOnSuccessListener(q -> {
             List<DocumentSnapshot> others = new ArrayList<>();
             List<String> names = new ArrayList<>();
@@ -102,7 +102,7 @@ final class LibraryTools {
             Ui.toast(a, "لا تُحذف مكتبة انضم إليها أعضاء");
             return;
         }
-        FirebaseFirestore db = FirebaseFirestore.getInstance();
+        FirebaseFirestore db = Accounts.db();
         String id = library.getId();
         DocumentReference ref = library.getReference();
         db.collection("posts").whereEqualTo("libraryId", id).limit(1).get().addOnSuccessListener(q -> {
@@ -118,7 +118,7 @@ final class LibraryTools {
 
     /** Stickers go first, a few hundred at a time; the library goes with the last group. */
     private static void remove(Activity a, DocumentReference library, Runnable done) {
-        FirebaseFirestore db = FirebaseFirestore.getInstance();
+        FirebaseFirestore db = Accounts.db();
         library.collection("stickers").limit(400).get().addOnSuccessListener(q -> {
             WriteBatch b = db.batch();
             for (DocumentSnapshot d : q) b.delete(d.getReference());
