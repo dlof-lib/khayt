@@ -26,6 +26,7 @@ import android.text.InputFilter;
 import android.text.InputType;
 import android.view.View;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.view.ViewOutlineProvider;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -33,6 +34,7 @@ import android.graphics.Typeface;
 import android.graphics.Outline;
 import android.graphics.drawable.GradientDrawable;
 import android.widget.ArrayAdapter;
+import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
@@ -42,6 +44,7 @@ import android.widget.Spinner;
 import android.widget.TextView;
 
 import com.google.android.gms.tasks.Task;
+import com.google.android.gms.tasks.Tasks;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.firestore.Blob;
@@ -51,6 +54,7 @@ import com.google.firebase.firestore.FieldPath;
 import com.google.firebase.firestore.FieldValue;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.Query;
+import com.google.firebase.firestore.QuerySnapshot;
 import com.google.firebase.firestore.WriteBatch;
 
 import java.io.ByteArrayOutputStream;
@@ -65,11 +69,13 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Consumer;
 
 public class MainActivity extends Activity {
-    private static final int PICK_AVATAR = 1, PICK_LIBRARY = 2;
+    private static final int PICK_AVATAR = 1, PICK_LIBRARY = 2, PICK_REACTION = 3;
+    private static final long LINKS_AGE = 6 * 60 * 60 * 1000L;
     private static final int PAGE = 15;
     private static final String[] DOMAINS = {"شعر", "مقال", "قصة", "خواطر", "فكر", "ناشط", "أخرى"};
     private static final String RULES =
@@ -92,12 +98,17 @@ public class MainActivity extends Activity {
     private final Map<String, Bitmap> covers = new HashMap<>();
     private final Set<String> noCover = new HashSet<>();
     private String coverTarget;
+    private String reactionPost; // the post waiting for a picture from the phone
+    private Runnable reactionDone;
     private Runnable current;
     private final List<Runnable> back = new ArrayList<>();
     private String inside; // a khayt:// link waiting to be opened
     private String shared; // text sent from another app, waiting for the compose screen
     private final Handler typing = new Handler(Looper.getMainLooper());
     private int screen; // lets late callbacks know the screen has changed
+    private boolean followingOnly; // which home feed is shown
+    private int libTab; // 0 most joined, 1 mine, 2 joined
+    private String libCategory = "", libWords = ""; // library filters, "" for none
 
     @Override
     protected void onCreate(Bundle state) {
@@ -182,6 +193,7 @@ public class MainActivity extends Activity {
         if (!m.matches()) return;
         String id = m.group(2);
         if (m.group(1).equals("u")) open(() -> profile(id));
+        else if (m.group(1).equals("l")) open(() -> library(id));
         else open(() -> comments(id));
     }
 
@@ -330,6 +342,10 @@ public class MainActivity extends Activity {
         auth.signOut();
         admin = false;
         blocked.clear();
+        followingOnly = false;
+        libTab = 0;
+        libCategory = libWords = "";
+        Names.forget();
         start();
     }
 
@@ -445,8 +461,234 @@ public class MainActivity extends Activity {
         clear();
         heading.setText("الرئيسية");
         body.addView(Ui.button(this, "✎ منشور جديد", v -> open(() -> compose(null))));
-        body.addView(Ui.button(this, "🔍 بحث", v -> searchDialog()));
-        feed(db.collection("posts"));
+        LinearLayout find = Ui.row(this);
+        find.addView(Ui.small(this, "🔍 بحث في المنشورات", v -> searchDialog()));
+        find.addView(Ui.small(this, "👥 اكتشف الحسابات", v -> open(() -> discover(""))));
+        body.addView(find);
+        body.addView(choices(new String[]{"الكل", "متابعاتي"}, followingOnly ? 1 : 0, i -> {
+            if (followingOnly && i == 1) linksChanged(); // pressing again reloads the lists
+            followingOnly = i == 1;
+            refresh();
+        }));
+        if (followingOnly) followingFeed();
+        else feed(db.collection("posts"));
+    }
+
+    /** A row of choices; the current one is marked. */
+    private LinearLayout choices(String[] names, int chosen, Consumer<Integer> pick) {
+        LinearLayout row = Ui.row(this);
+        for (int i = 0; i < names.length; i++) {
+            final int n = i;
+            row.addView(Ui.small(this, (i == chosen ? "● " : "") + names[i], v -> pick.accept(n)));
+        }
+        return row;
+    }
+
+    private LinkStore store;
+
+    private LinkStore links() {
+        if (store == null) store = new LinkStore(this);
+        return store;
+    }
+
+    /** Called when I follow, unfollow, join or leave, so the next feed reads the lists again. */
+    private void linksChanged() {
+        links().clear(uid);
+    }
+
+    /** Posts from followed accounts and joined libraries. The two lists are kept on the phone. */
+    private void followingFeed() {
+        int s = screen;
+        LinearLayout list = new Art.ThreadColumn(this);
+        body.addView(list);
+        if (links().fresh(uid, LINKS_AGE)) {
+            showFollowing(links().ids(uid, LinkStore.FOLLOWS), links().ids(uid, LinkStore.JOINED), list, s);
+            return;
+        }
+        Task<List<DocumentSnapshot>> follows = Pager.all(db.collection("follows").whereEqualTo("userId", uid));
+        Task<List<DocumentSnapshot>> joined = Pager.all(db.collection("memberships").whereEqualTo("userId", uid));
+        loading(Tasks.whenAll(follows, joined), list).addOnSuccessListener(x -> {
+            if (s != screen) return;
+            List<String> people = new ArrayList<>(), libs = new ArrayList<>();
+            for (DocumentSnapshot d : follows.getResult()) people.add(str(d, "targetId"));
+            for (DocumentSnapshot d : joined.getResult()) libs.add(str(d, "libraryId"));
+            links().save(uid, people, libs);
+            showFollowing(people, libs, list, s);
+        }).addOnFailureListener(this::fail);
+    }
+
+    /** Any list, shown a page at a time with a "more" button, however long it grows. */
+    private void paged(Query q, DocumentSnapshot after, int size, LinearLayout into, int s,
+                       Consumer<List<DocumentSnapshot>> add, String empty) {
+        Query step = after == null ? q.limit(size) : q.startAfter(after).limit(size);
+        loading(step.get(), into).addOnSuccessListener(snap -> {
+            if (s != screen) return;
+            List<DocumentSnapshot> got = snap.getDocuments();
+            if (after == null && got.isEmpty() && empty != null) into.addView(Ui.text(this, empty, 15, false));
+            add.accept(got);
+            if (got.size() == size) {
+                into.addView(Ui.button(this, "المزيد", v -> {
+                    into.removeView(v);
+                    paged(q, got.get(size - 1), size, into, s, add, empty);
+                }));
+            }
+        }).addOnFailureListener(this::fail);
+    }
+
+    private static List<DocumentSnapshot> copy(List<DocumentSnapshot> l) {
+        return new ArrayList<>(l);
+    }
+
+    private void showFollowing(List<String> people, List<String> libs, LinearLayout list, int s) {
+        if (people.isEmpty() && libs.isEmpty()) {
+            list.addView(Ui.text(this, "تابع حسابات أو انضم إلى مكتبات لتظهر منشوراتها هنا", 15, false));
+            return;
+        }
+        // Few sources: ask for them directly. Many: read the newest posts and keep the wanted ones,
+        // which costs the same however long the lists are.
+        if ((people.size() + 29) / 30 + (libs.size() + 29) / 30 <= 5) {
+            List<Query> sources = new ArrayList<>();
+            split(sources, "authorId", people);
+            split(sources, "libraryId", libs);
+            mergedPage(sources, null, list, s);
+        } else {
+            scanPage(new HashSet<>(people), new HashSet<>(libs), null, list, s, 0, 0);
+        }
+    }
+
+    private void scanPage(Set<String> people, Set<String> libs, DocumentSnapshot after, LinearLayout list,
+                          int s, int shown, int scanned) {
+        Query q = db.collection("posts").orderBy(FieldPath.documentId());
+        if (after != null) q = q.startAfter(after);
+        loading(q.limit(50).get(), list).addOnSuccessListener(snap -> {
+            if (s != screen) return;
+            int found = shown;
+            for (DocumentSnapshot d : snap) {
+                if (blocked.contains(str(d, "authorId"))) continue;
+                if (people.contains(str(d, "authorId")) || libs.contains(str(d, "libraryId"))) {
+                    list.addView(postCard(d));
+                    found++;
+                }
+            }
+            if (snap.size() < 50) {
+                if (found == 0) list.addView(Ui.text(this, "لا توجد منشورات بعد", 15, false));
+                return;
+            }
+            DocumentSnapshot last = snap.getDocuments().get(49);
+            int read = scanned + 50;
+            if (found < PAGE && read < 150) {
+                scanPage(people, libs, last, list, s, found, read);
+            } else {
+                list.addView(Ui.button(this, "المزيد", v -> {
+                    list.removeView(v);
+                    scanPage(people, libs, last, list, s, 0, 0);
+                }));
+            }
+        }).addOnFailureListener(this::fail);
+    }
+
+    /** One query holds at most 30 values, so longer lists are split. */
+    private void split(List<Query> into, String field, List<String> ids) {
+        for (int from = 0; from < ids.size(); from += 30) {
+            into.add(db.collection("posts")
+                    .whereIn(field, new ArrayList<>(ids.subList(from, Math.min(from + 30, ids.size())))));
+        }
+    }
+
+    /** Takes the newest page across several queries; the last id shown is the cursor for all of them. */
+    private void mergedPage(List<Query> sources, String after, LinearLayout list, int s) {
+        List<Task<QuerySnapshot>> tasks = new ArrayList<>();
+        for (Query source : sources) {
+            Query q = source.orderBy(FieldPath.documentId());
+            if (after != null) q = q.startAfter(after);
+            tasks.add(q.limit(PAGE).get());
+        }
+        loading(Tasks.whenAll(tasks), list).addOnSuccessListener(x -> {
+            if (s != screen) return;
+            TreeMap<String, DocumentSnapshot> all = new TreeMap<>();
+            boolean full = false;
+            for (Task<QuerySnapshot> t : tasks) {
+                for (DocumentSnapshot d : t.getResult()) all.put(d.getId(), d);
+                full |= t.getResult().size() == PAGE;
+            }
+            int shown = 0;
+            String last = null;
+            for (DocumentSnapshot d : all.values()) {
+                if (shown++ == PAGE) break;
+                last = d.getId();
+                if (!blocked.contains(str(d, "authorId"))) list.addView(postCard(d));
+            }
+            if (after == null && all.isEmpty()) list.addView(Ui.text(this, "لا توجد منشورات بعد", 15, false));
+            if (last != null && (full || all.size() > PAGE)) {
+                String cursor = last;
+                list.addView(Ui.button(this, "المزيد", v -> {
+                    list.removeView(v);
+                    mergedPage(sources, cursor, list, s);
+                }));
+            }
+        }).addOnFailureListener(this::fail);
+    }
+
+    /** The most followed accounts, or those whose name starts with the typed words. */
+    private void discover(String words) {
+        int s = clear();
+        heading.setText("الحسابات");
+        EditText q = limit(Ui.input(this, "بداية اسم الحساب", false), 40);
+        q.setText(words);
+        body.addView(q);
+        body.addView(Ui.button(this, "بحث", v -> {
+            String typed = val(q);
+            current = () -> discover(typed);
+            refresh();
+        }));
+        body.addView(Ui.text(this, words.isEmpty() ? "الأكثر متابعة" : "نتائج: " + words, 18, true));
+        Query users = words.isEmpty()
+                ? db.collection("users").orderBy("followers", Query.Direction.DESCENDING)
+                : db.collection("users").orderBy("name").startAt(words).endAt(words + "\uf8ff");
+        LinearLayout found = Ui.column(this);
+        body.addView(found);
+        paged(users, null, 30, found, s, page -> {
+            for (DocumentSnapshot d : page) {
+                String id = d.getId();
+                if (id.equals(uid) || blocked.contains(id)) continue;
+                found.addView(personCard(id, str(d, "name"),
+                        str(d, "domain") + " · المتابعون: " + num(d, "followers")));
+            }
+        }, "لا توجد نتائج");
+    }
+
+    private LinearLayout personCard(String id, String name, String detail) {
+        LinearLayout card = Ui.card(this);
+        LinearLayout row = Ui.row(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(avatar(id, 44));
+        row.addView(Ui.text(this, "  " + name + "\n  " + detail, 14, true),
+                new LinearLayout.LayoutParams(0, -2, 1));
+        card.addView(row);
+        card.setOnClickListener(v -> open(() -> profile(id)));
+        return card;
+    }
+
+    private void blockedList() {
+        int s = clear();
+        heading.setText("المحظورون");
+        if (blocked.isEmpty()) body.addView(Ui.text(this, "لم تحظر أحداً", 15, false));
+        for (String id : new ArrayList<>(blocked)) {
+            db.collection("users").document(id).get().addOnSuccessListener(d -> {
+                if (s != screen) return;
+                LinearLayout card = personCard(id, d.exists() ? str(d, "name") : "حساب محذوف", "محظور");
+                card.addView(Ui.button(this, "إلغاء الحظر", v -> unblock(id)));
+                body.addView(card);
+            }).addOnFailureListener(this::fail);
+        }
+    }
+
+    private void unblock(String id) {
+        db.collection("users").document(uid).collection("blocked").document(id).delete()
+                .addOnSuccessListener(r -> {
+                    blocked.remove(id);
+                    refresh();
+                }).addOnFailureListener(this::fail);
     }
 
     private void searchDialog() {
@@ -458,26 +700,22 @@ public class MainActivity extends Activity {
                 .setNegativeButton("إلغاء", null).show();
     }
 
-    /** Looks through the newest 100 posts only, to stay within the free daily reads. */
+    /** Looks through posts 100 at a time, newest first, as far back as the reader asks. */
     private void search(String words) {
         int s = clear();
         heading.setText("البحث");
         body.addView(Ui.text(this, "نتائج: " + words, 18, true));
-        loading(db.collection("posts").orderBy(FieldPath.documentId()).limit(100).get(), body).addOnSuccessListener(snap -> {
-            if (s != screen) return;
-            int hits = 0;
-            for (DocumentSnapshot d : snap) {
+        LinearLayout list = Ui.column(this);
+        body.addView(list);
+        paged(db.collection("posts").orderBy(FieldPath.documentId()), null, 100, list, s, page -> {
+            for (DocumentSnapshot d : page) {
                 if (blocked.contains(str(d, "authorId"))) continue;
                 Blob b = d.getBlob("body");
                 String all = str(d, "title") + " " + str(d, "authorName") + " " + str(d, "libraryName")
-                        + " " + (b == null ? "" : Gz.unpack(b.toBytes()));
-                if (TextSearch.matches(all, words)) {
-                    body.addView(postCard(d));
-                    hits++;
-                }
+                        + " " + (b == null ? "" : Inline.plain(Gz.unpack(b.toBytes())));
+                if (TextSearch.matches(all, words)) list.addView(postCard(d));
             }
-            if (hits == 0) body.addView(Ui.text(this, "لا توجد نتائج", 15, false));
-        }).addOnFailureListener(this::fail);
+        }, "لا توجد نتائج");
     }
 
     /** Post ids start with a reversed timestamp, so ordering by id is newest first. */
@@ -524,11 +762,22 @@ public class MainActivity extends Activity {
         head.addView(avatar(author, 40));
         head.setGravity(Gravity.CENTER_VERTICAL);
         TextView who = Ui.text(this, "  " + authorName + "\n  في " + libName + ago(d.getDate("createdAt")), 13, true);
+        String[] names = {authorName, libName}; // the stored copies until the current names arrive
+        String when = ago(d.getDate("createdAt"));
+        Runnable rename = () -> who.setText("  " + names[0] + "\n  في " + names[1] + when);
+        Names.user(author, n -> {
+            names[0] = n;
+            rename.run();
+        });
+        Names.library(libId, n -> {
+            names[1] = n;
+            rename.run();
+        });
         head.addView(who, new LinearLayout.LayoutParams(0, -2, 1));
         TextView menu = Ui.text(this, "⋮", 22, true);
         menu.setPadding(Ui.dp(this, 14), Ui.dp(this, 6), Ui.dp(this, 14), Ui.dp(this, 6));
         menu.setContentDescription("خيارات المنشور");
-        menu.setOnClickListener(v -> more(id, author, libId, title, text, authorName, libName));
+        menu.setOnClickListener(v -> more(id, author, libId, title, text, names[0], names[1]));
         head.addView(menu);
         head.setOnClickListener(v -> open(() -> profile(author)));
         card.addView(head);
@@ -553,20 +802,53 @@ public class MainActivity extends Activity {
         Art.Action comment = action(actions, Art.Action.COMMENT);
         Art.Action repost = action(actions, Art.Action.REPOST);
         Art.Action quote = action(actions, Art.Action.QUOTE);
+        Art.Action sticker = action(actions, Art.Action.STICKER);
         Art.Action copy = action(actions, Art.Action.COPY);
         like.set(marked("likes", id), num(d, "likes"));
         comment.set(false, num(d, "comments"));
         repost.set(marked("reposts", id), num(d, "reposts"));
         like.setOnClickListener(v -> react("likes", id, like));
         comment.setOnClickListener(v -> open(() -> comments(id)));
+        sticker.setOnClickListener(v -> Stickers.pick(this, key -> {
+            sticker.setEnabled(false);
+            sendComment(db.collection("posts").document(id), Stickers.label(key), key)
+                    .addOnSuccessListener(r -> {
+                        sticker.setEnabled(true);
+                        comment.set(false, comment.count() + 1);
+                        Ui.toast(this, "أُرسل الملصق");
+                        if (heading.getText().toString().equals("التعليقات")) refresh();
+                    })
+                    .addOnFailureListener(e -> {
+                        sticker.setEnabled(true);
+                        fail(e);
+                    });
+        }));
         repost.setOnClickListener(v -> react("reposts", id, repost));
         quote.setOnClickListener(v -> open(() -> compose(id)));
         copy.setOnClickListener(v -> {
             ClipboardManager c = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-            c.setPrimaryClip(ClipData.newPlainText("خيط", text + "\n— " + authorName));
+            c.setPrimaryClip(ClipData.newPlainText("خيط", Inline.spoken(text) + "\n— " + names[0]));
             Ui.toast(this, "نُسخ النص");
         });
         card.addView(actions);
+        LinearLayout reactions = Ui.column(this);
+        card.addView(reactions);
+        long[] count = {num(d, "reactions")};
+        Runnable[] load = new Runnable[1];
+        load[0] = () -> Reactions.show(this, reactions, id, count[0], uid, author.equals(uid) || admin, blocked,
+                from -> open(() -> profile(from)), from -> report(id, from, null, true),
+                () -> reload(id, count, load[0]));
+        if (count[0] > 0) load[0].run();
+        like.setOnLongClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            Runnable done = () -> reload(id, count, load[0]);
+            Reactions.choose(this, () -> {
+                reactionPost = id;
+                reactionDone = done;
+                pickImage(PICK_REACTION);
+            }, picture -> Reactions.send(this, uid, myName, id, picture, done));
+            return true;
+        });
         return card;
     }
 
@@ -582,7 +864,8 @@ public class MainActivity extends Activity {
             } else if (blocked.contains(str(q, "authorId"))) {
                 words.setText("منشور من حساب حظرته");
             } else {
-                words.setText("❝ " + bodyOf(q) + "\n— " + str(q, "authorName"));
+                words.setText(Icons.text(this, "❝ " + bodyOf(q) + "\n— " + str(q, "authorName"), Ui.BLUE));
+                Names.user(str(q, "authorId"), n -> words.setText(Icons.text(this, "❝ " + bodyOf(q) + "\n— " + n, Ui.BLUE)));
                 box.setOnClickListener(v -> open(() -> comments(quoteId)));
             }
         }).addOnFailureListener(e -> words.setText("تعذر تحميل الاقتباس"));
@@ -591,7 +874,7 @@ public class MainActivity extends Activity {
 
     private static String bodyOf(DocumentSnapshot d) {
         Blob b = d.getBlob("body");
-        return b == null ? "" : Gz.unpack(b.toBytes());
+        return b == null ? "" : Inline.plain(Gz.unpack(b.toBytes()));
     }
 
     private Art.Action action(LinearLayout row, int kind) {
@@ -642,6 +925,14 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** Redraws only the reaction strip of one post, so the reader keeps their place. */
+    private void reload(String postId, long[] count, Runnable strip) {
+        db.collection("posts").document(postId).get().addOnSuccessListener(p -> {
+            count[0] = num(p, "reactions");
+            strip.run();
+        });
+    }
+
     private static String ago(Date when) {
         if (when == null) return "";
         long minutes = Math.max(0, (System.currentTimeMillis() - when.getTime()) / 60000);
@@ -651,8 +942,9 @@ public class MainActivity extends Activity {
         return " · قبل " + minutes / 1440 + " ي";
     }
 
-    private void more(String postId, String author, String libId, String title, String text,
+    private void more(String postId, String author, String libId, String title, String raw,
                       String authorName, String libName) {
+        final String text = Inline.spoken(raw);
         List<String> items = new ArrayList<>();
         items.add(saved().contains(postId) ? "إزالة من المحفوظات" : "حفظ المنشور");
         items.add("مشاركة رابط المنشور");
@@ -661,6 +953,10 @@ public class MainActivity extends Activity {
         items.add("تحميل كنص");
         items.add("تحميل كصورة");
         items.add("فتح المكتبة");
+        if (author.equals(uid)) {
+            items.add("تثبيت في المكتبة");
+            items.add("نقل إلى مكتبة أخرى");
+        }
         if (!author.equals(uid)) {
             items.add("إبلاغ");
             items.add("حظر الكاتب");
@@ -690,10 +986,16 @@ public class MainActivity extends Activity {
                     download(title, text, authorName);
                     break;
                 case "تحميل كصورة":
-                    startActivity(imageIntent(text, authorName, libName));
+                    startActivity(imageIntent(Inline.plain(raw), authorName, libName));
                     break;
                 case "فتح المكتبة":
                     open(() -> library(libId));
+                    break;
+                case "تثبيت في المكتبة":
+                    LibraryTools.pin(this, libId, postId, this::refresh);
+                    break;
+                case "نقل إلى مكتبة أخرى":
+                    LibraryTools.move(this, uid, postId, libId, this::refresh);
                     break;
                 case "إبلاغ":
                     report(postId, author, null);
@@ -710,6 +1012,11 @@ public class MainActivity extends Activity {
     }
 
     private void report(String postId, String author, String commentId) {
+        report(postId, author, commentId, false);
+    }
+
+    /** For a reaction, {@code author} is its sender, which is also the reaction's id. */
+    private void report(String postId, String author, String commentId, boolean reaction) {
         String[] reasons = {"إساءة أو كراهية", "محتوى غير لائق", "سرقة نص", "انتحال أو إعلان مزعج"};
         new AlertDialog.Builder(this).setTitle("سبب البلاغ").setItems(reasons, (dialog, i) -> {
             Map<String, Object> m = new HashMap<>();
@@ -718,7 +1025,9 @@ public class MainActivity extends Activity {
             m.put("authorId", author);
             m.put("reason", reasons[i]);
             if (commentId != null) m.put("commentId", commentId);
-            db.collection("reports").document(uid + "_" + (commentId == null ? postId : commentId)).set(m)
+            if (reaction) m.put("reactionId", author);
+            String target = reaction ? "r_" + postId + "_" + author : commentId == null ? postId : commentId;
+            db.collection("reports").document(uid + "_" + target).set(m)
                     .addOnSuccessListener(r -> Ui.toast(this, "وصل البلاغ"))
                     .addOnFailureListener(e -> Ui.toast(this, "لم يُرسل البلاغ (ربما أبلغت سابقاً)"));
         }).show();
@@ -784,7 +1093,7 @@ public class MainActivity extends Activity {
         String title = str(d, "linkTitle");
         if (!title.isEmpty()) box.addView(Ui.text(this, title, 15, true));
         // The site's name is always worked out from the address itself.
-        TextView site = Ui.text(this, "🔗 " + LinkPreview.domain(url), 13, false);
+        TextView site = Ui.label(this, "🔗 " + LinkPreview.domain(url), 13, false);
         site.setTextColor(Ui.BLUE);
         box.addView(site);
         box.setOnClickListener(v -> openLink(url));
@@ -833,32 +1142,84 @@ public class MainActivity extends Activity {
     }
 
     private void linkify(TextView view, String text, boolean[] tapped) {
-        SpannableString s = new SpannableString(text);
+        List<Inline.Link> hidden = new ArrayList<>();
+        String shown = Inline.parse(text, hidden);
+        SpannableString s = new SpannableString(shown);
+        for (Inline.Link l : hidden) {
+            clickable(s, l.start, l.end, () -> {
+                tapped[0] = true;
+                openHidden(l.url);
+            });
+        }
         java.util.regex.Matcher m = java.util.regex.Pattern.compile(
                 Links.INSIDE.pattern() + "|" + Links.IN_TEXT.pattern(),
-                java.util.regex.Pattern.CASE_INSENSITIVE).matcher(text);
-        boolean any = false;
+                java.util.regex.Pattern.CASE_INSENSITIVE).matcher(shown);
+        boolean any = !hidden.isEmpty();
         while (m.find()) {
             boolean own = m.group().startsWith("khayt://");
             String url = own ? m.group() : Links.clean(m.group());
-            if (url.isEmpty()) continue;
+            int from = m.start(), to = from + Links.trimEnd(m.group()).length();
+            if (url.isEmpty() || s.getSpans(from, to, ClickableSpan.class).length > 0) continue;
             any = true;
-            s.setSpan(new ClickableSpan() {
-                @Override
-                public void onClick(View v) {
-                    tapped[0] = true;
-                    if (own) {
-                        inside = url;
-                        openInside();
-                    } else {
-                        openLink(url);
-                    }
+            clickable(s, from, to, () -> {
+                tapped[0] = true;
+                if (own) {
+                    inside = url;
+                    openInside();
+                } else {
+                    openLink(url);
                 }
-            }, m.start(), m.start() + Links.trimEnd(m.group()).length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            });
         }
         if (!any) return;
         view.setText(s);
         view.setMovementMethod(LinkMovementMethod.getInstance());
+    }
+
+    /** A link hidden in a word, by its kind. */
+    private void openHidden(String url) {
+        if (url.startsWith("khayt://")) {
+            inside = url;
+            openInside();
+            return;
+        }
+        if (url.startsWith("https://")) {
+            // The address is not visible, so say where it leads before going.
+            confirm("فتح " + LinkPreview.domain(url) + "؟", () -> openLink(url));
+            return;
+        }
+        String value = LinkKinds.value(url);
+        if (url.startsWith("note:")) {
+            new AlertDialog.Builder(this).setTitle("حاشية").setMessage(value)
+                    .setPositiveButton("حسناً", null).show();
+        } else if (url.startsWith("copy:")) {
+            confirm("نسخ «" + value + "»؟", () -> {
+                ClipboardManager c = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                c.setPrimaryClip(ClipData.newPlainText("خيط", value));
+                Ui.toast(this, "نُسخ");
+            });
+        } else if (url.startsWith("find:")) {
+            open(() -> search(value));
+        } else {
+            String action = url.startsWith("tel:") ? Intent.ACTION_DIAL
+                    : url.startsWith("mailto:") ? Intent.ACTION_SENDTO : Intent.ACTION_VIEW;
+            confirm("فتح " + value + "؟", () -> {
+                try {
+                    startActivity(new Intent(action, android.net.Uri.parse(url)));
+                } catch (android.content.ActivityNotFoundException e) {
+                    Ui.toast(this, "لا يوجد تطبيق يفتح هذا الرابط");
+                }
+            });
+        }
+    }
+
+    private static void clickable(SpannableString s, int from, int to, Runnable act) {
+        s.setSpan(new ClickableSpan() {
+            @Override
+            public void onClick(View v) {
+                act.run();
+            }
+        }, from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
     /** Shows the card while writing. The author may remove it before publishing. */
@@ -866,7 +1227,7 @@ public class MainActivity extends Activity {
         int s = screen;
         Runnable check = () -> {
             if (s != screen) return;
-            String url = Links.first(val(text));
+            String url = Links.first(Inline.strip(val(text)));
             if (url.equals(state[0])) return;
             state[0] = url;
             card.clear();
@@ -886,7 +1247,7 @@ public class MainActivity extends Activity {
                     image.setScaleType(ImageView.ScaleType.CENTER_CROP);
                     slot.addView(image, new LinearLayout.LayoutParams(-1, Ui.dp(this, 150)));
                 }
-                slot.addView(Ui.text(this, found.get("linkTitle") + "\n🔗 " + LinkPreview.domain(url), 14, true));
+                slot.addView(Ui.text(this, found.get("linkTitle") + "\n" + LinkPreview.domain(url), 14, true));
                 slot.addView(Ui.button(this, "إزالة المعاينة", v -> {
                     state[1] = url; // publish this address without a card
                     slot.removeAllViews();
@@ -926,6 +1287,10 @@ public class MainActivity extends Activity {
     }
 
     private void compose(String quoteId) {
+        compose(quoteId, null);
+    }
+
+    private void compose(String quoteId, String into) {
         int s = clear();
         heading.setText("منشور جديد");
         loading(db.collection("libraries").whereEqualTo("ownerId", uid).get(), body).addOnSuccessListener(q -> {
@@ -939,11 +1304,15 @@ public class MainActivity extends Activity {
             for (DocumentSnapshot d : mine) names.add(str(d, "name"));
             Spinner lib = new Spinner(this);
             lib.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
+            for (int i = 0; i < mine.size(); i++) {
+                if (mine.get(i).getId().equals(into)) lib.setSelection(i);
+            }
             EditText title = limit(Ui.input(this, "العنوان (اختياري)", false), 100);
-            EditText text = limit(Ui.input(this, "اكتب أو الصق نصك… ويمكنك لصق رابط https", true), 20000);
+            EditText text = limit(Ui.input(this, "اكتب أو الصق نصك… ويمكنك لصق رابط https", true), 40000);
             body.addView(lib);
             body.addView(title);
             body.addView(text);
+            body.addView(ComposeTools.bar(this, title, text));
             LinearLayout slot = Ui.column(this);
             body.addView(slot);
             Map<String, Object> card = new HashMap<>();
@@ -1001,14 +1370,14 @@ public class MainActivity extends Activity {
                             tab(this::home);
                             if (toChannel.isChecked()) {
                                 Telegram.publish(this, uid, telegramText(
-                                        (String) m.get("title"), Gz.unpack(((Blob) m.get("body")).toBytes()), myName));
+                                        (String) m.get("title"), Inline.spoken(Gz.unpack(((Blob) m.get("body")).toBytes())), myName));
                             }
                         })
                         .addOnFailureListener(e -> {
                             v.setEnabled(true);
                             fail(e);
                         });
-                String url = Links.first(val(text));
+                String url = Links.first(Inline.strip(val(text)));
                 if (url.isEmpty() || url.equals(state[1])) {
                     publish.run();
                 } else if (url.equals(state[0]) && !card.isEmpty()) {
@@ -1041,30 +1410,43 @@ public class MainActivity extends Activity {
             body.addView(Ui.button(this, "إرسال", v -> {
                 if (val(text).isEmpty()) return;
                 v.setEnabled(false);
-                DocumentReference c = post.collection("comments").document();
-                Map<String, Object> m = new HashMap<>();
-                m.put("authorId", uid);
-                m.put("authorName", myName);
-                m.put("text", val(text));
-                m.put("createdAt", FieldValue.serverTimestamp());
-                WriteBatch b = db.batch();
-                b.set(c, m);
-                b.update(post, "comments", FieldValue.increment(1), "lastComment", c.getId());
-                b.commit().addOnSuccessListener(r -> refresh()).addOnFailureListener(e -> {
+                sendComment(post, val(text), null).addOnSuccessListener(r -> refresh()).addOnFailureListener(e -> {
                     v.setEnabled(true);
                     fail(e);
                 });
             }));
+            body.addView(Ui.button(this, "🧶 ملصق", v -> Stickers.pick(this, key -> {
+                v.setEnabled(false);
+                sendComment(post, Stickers.label(key), key).addOnSuccessListener(r -> refresh())
+                        .addOnFailureListener(e -> {
+                            v.setEnabled(true);
+                            fail(e);
+                        });
+            })));
             LinearLayout list = new Art.ThreadColumn(this);
             body.addView(list);
-            post.collection("comments").orderBy("createdAt", Query.Direction.ASCENDING).limit(100).get()
-                    .addOnSuccessListener(q -> {
-                        if (s != screen) return;
-                        for (DocumentSnapshot c : q) {
+            paged(post.collection("comments").orderBy("createdAt", Query.Direction.ASCENDING), null, 100,
+                    list, s, page -> {
+                        for (DocumentSnapshot c : page) {
                             if (!blocked.contains(str(c, "authorId"))) list.addView(commentCard(postId, owner, c));
                         }
-                    }).addOnFailureListener(this::fail);
+                    }, null);
         }).addOnFailureListener(this::fail);
+    }
+
+    /** The comment and the post's counter are written together. A sticker keeps its words as text. */
+    private Task<Void> sendComment(DocumentReference post, String text, String sticker) {
+        DocumentReference c = post.collection("comments").document();
+        Map<String, Object> m = new HashMap<>();
+        m.put("authorId", uid);
+        m.put("authorName", myName);
+        m.put("text", text);
+        if (sticker != null) m.put("sticker", sticker);
+        m.put("createdAt", FieldValue.serverTimestamp());
+        WriteBatch b = db.batch();
+        b.set(c, m);
+        b.update(post, "comments", FieldValue.increment(1), "lastComment", c.getId());
+        return b.commit();
     }
 
     private View commentCard(String postId, String postOwner, DocumentSnapshot c) {
@@ -1073,8 +1455,14 @@ public class MainActivity extends Activity {
         TextView who = Ui.text(this, str(c, "authorName") + ago(c.getDate("createdAt")), 13, true);
         who.setTextColor(Ui.BLUE);
         who.setOnClickListener(v -> open(() -> profile(author)));
+        Names.user(author, n -> who.setText(n + ago(c.getDate("createdAt"))));
         card.addView(who);
-        card.addView(Ui.text(this, str(c, "text"), 15, false));
+        ImageView sticker = Stickers.view(this, str(c, "sticker"));
+        if (sticker != null) {
+            card.addView(sticker, new LinearLayout.LayoutParams(Ui.dp(this, 150), Ui.dp(this, 150)));
+        } else {
+            card.addView(Ui.text(this, str(c, "text"), 15, false));
+        }
         List<String> items = new ArrayList<>();
         if (!author.equals(uid)) {
             items.add("إبلاغ");
@@ -1108,15 +1496,87 @@ public class MainActivity extends Activity {
         int s = clear();
         heading.setText("المكتبات");
         body.addView(Ui.button(this, "+ مكتبة جديدة", v -> createLibrary()));
-        loading(db.collection("libraries").orderBy("members", Query.Direction.DESCENDING).limit(50).get(), body)
-                .addOnSuccessListener(q -> {
-                    if (s != screen) return;
-                    List<DocumentSnapshot> shown = new ArrayList<>();
-                    for (DocumentSnapshot d : q) {
-                        if (!blocked.contains(str(d, "ownerId"))) shown.add(d);
-                    }
-                    yarnPath(body, shown);
-                }).addOnFailureListener(this::fail);
+        body.addView(choices(new String[]{"الأكثر انضماماً", "مكتباتي", "انضماماتي"}, libTab, i -> {
+            libTab = i;
+            refresh();
+        }));
+        LinearLayout filters = Ui.row(this);
+        filters.addView(Ui.small(this, "التصنيف: " + (libCategory.isEmpty() ? "الكل" : libCategory),
+                v -> categoryDialog()));
+        filters.addView(Ui.small(this, libWords.isEmpty() ? "🔍 بحث" : "✕ " + libWords, v -> {
+            if (libWords.isEmpty()) {
+                librarySearchDialog();
+            } else {
+                libWords = "";
+                refresh();
+            }
+        }));
+        body.addView(filters);
+        LinearLayout list = Ui.column(this);
+        body.addView(list);
+        if (libTab == 2) {
+            joinedLibraries(list, s);
+            return;
+        }
+        Query q;
+        if (libTab == 1) {
+            q = db.collection("libraries").whereEqualTo("ownerId", uid);
+        } else if (!libCategory.isEmpty()) {
+            // Sorted on the phone, so no extra database index is needed.
+            q = db.collection("libraries").whereEqualTo("category", libCategory);
+        } else {
+            q = db.collection("libraries").orderBy("members", Query.Direction.DESCENDING);
+        }
+        paged(q, null, 50, list, s, page -> showLibraries(list, copy(page)), "لا توجد مكتبات هنا");
+    }
+
+    private void joinedLibraries(LinearLayout list, int s) {
+        Query mine = db.collection("memberships").whereEqualTo("userId", uid).orderBy(FieldPath.documentId());
+        paged(mine, null, 30, list, s, page -> {
+            List<String> ids = new ArrayList<>();
+            for (DocumentSnapshot d : page) ids.add(str(d, "libraryId"));
+            if (ids.isEmpty()) return;
+            LinearLayout slot = Ui.column(this);
+            list.addView(slot);
+            db.collection("libraries").whereIn(FieldPath.documentId(), ids).get().addOnSuccessListener(x -> {
+                if (s == screen) showLibraries(slot, new ArrayList<>(x.getDocuments()));
+            }).addOnFailureListener(this::fail);
+        }, "لا توجد مكتبات هنا");
+    }
+
+    private void showLibraries(LinearLayout list, List<DocumentSnapshot> found) {
+        List<DocumentSnapshot> shown = new ArrayList<>();
+        for (DocumentSnapshot d : found) {
+            if (blocked.contains(str(d, "ownerId"))) continue;
+            if (!libCategory.isEmpty() && !libCategory.equals(str(d, "category"))) continue;
+            String all = str(d, "name") + " " + str(d, "about") + " " + str(d, "ownerName");
+            if (!libWords.isEmpty() && !TextSearch.matches(all, libWords)) continue;
+            shown.add(d);
+        }
+        java.util.Collections.sort(shown, (x, y) -> Long.compare(num(y, "members"), num(x, "members")));
+        LinearLayout slot = Ui.column(this);
+        list.addView(slot);
+        yarnPath(slot, shown);
+    }
+
+    private void categoryDialog() {
+        List<String> names = new ArrayList<>();
+        names.add("الكل");
+        names.addAll(java.util.Arrays.asList(LibraryTools.CATEGORIES));
+        new AlertDialog.Builder(this).setItems(names.toArray(new String[0]), (d, i) -> {
+            libCategory = i == 0 ? "" : names.get(i);
+            refresh();
+        }).show();
+    }
+
+    private void librarySearchDialog() {
+        EditText q = limit(Ui.input(this, "اسم المكتبة أو صاحبها أو كلمة من وصفها", false), 40);
+        new AlertDialog.Builder(this).setTitle("بحث في المكتبات").setView(q)
+                .setPositiveButton("بحث", (d, w) -> {
+                    libWords = val(q);
+                    refresh();
+                })
+                .setNegativeButton("إلغاء", null).show();
     }
 
     /** Libraries as balls of yarn along one thread; tapping one opens it. */
@@ -1174,32 +1634,255 @@ public class MainActivity extends Activity {
         int s = clear();
         heading.setText("المكتبة");
         loading(db.collection("libraries").document(id).get(), body).addOnSuccessListener(d -> {
-            if (s != screen || !d.exists()) return;
+            if (s != screen) return;
+            if (!d.exists()) {
+                body.addView(Ui.text(this, "المكتبة محذوفة", 16, false));
+                return;
+            }
             String owner = str(d, "ownerId");
             Art.YarnHeader header = new Art.YarnHeader(this, id, str(d, "name"), num(d, "members"));
             body.addView(header);
             cover(id, header::setImage);
+            if (!str(d, "category").isEmpty()) {
+                TextView category = Ui.label(this, "✦ " + str(d, "category"), 14, true);
+                category.setTextColor(Ui.BLUE);
+                body.addView(category);
+            }
+            if (!str(d, "about").isEmpty()) body.addView(Ui.text(this, str(d, "about"), 15, false));
             if (owner.equals(uid)) {
-                body.addView(Ui.button(this, "صورة المكتبة", v -> {
+                body.addView(Ui.button(this, "✎ منشور في هذه المكتبة", v -> open(() -> compose(null, id))));
+                LinearLayout manage = Ui.row(this);
+                manage.addView(Ui.small(this, "تعديل", v -> LibraryTools.edit(this, d, this::refresh)));
+                manage.addView(Ui.small(this, "الصورة", v -> {
                     coverTarget = id;
                     pickImage(PICK_LIBRARY);
                 }));
+                manage.addView(Ui.small(this, "حذف", v -> LibraryTools.delete(this, d, this::onBackPressed)));
+                body.addView(manage);
             }
-            body.addView(Ui.button(this, "صاحبها: " + str(d, "ownerName"), v -> open(() -> profile(owner))));
+            Button by = Ui.button(this, "صاحبها: " + str(d, "ownerName"), v -> open(() -> profile(owner)));
+            body.addView(by);
+            Names.user(owner, n -> by.setText("صاحبها: " + n));
+            String terms = str(d, "terms");
+            boolean approval = Boolean.TRUE.equals(d.getBoolean("approval"));
+            if (!terms.isEmpty()) body.addView(Ui.label(this, "📜 شروط الانضمام\n" + terms, 14, false));
             if (!owner.equals(uid)) {
-                Map<String, Object> m = new HashMap<>();
-                m.put("userId", uid);
-                m.put("userName", myName);
-                m.put("libraryId", id);
-                m.put("libraryName", str(d, "name"));
-                m.put("ownerId", owner);
-                joinButton(db.collection("memberships").document(uid + "_" + id), m,
-                        d.getReference(), "members", "انضمام", "مغادرة المكتبة", s);
+                joinSection(d, s);
+            } else {
+                body.addView(Ui.button(this, "📜 شروط الانضمام", v -> editTerms(d)));
+                if (approval) body.addView(Ui.button(this, "طلبات الانضمام", v -> open(() -> requests(id))));
             }
-            body.addView(Ui.button(this, "المنضمون", v -> open(() -> people(
-                    db.collection("memberships").whereEqualTo("libraryId", id), "userName", "userId"))));
+            body.addView(Ui.button(this, "المنضمون", v -> open(() -> {
+                if (owner.equals(uid)) members(id);
+                else people(db.collection("memberships").whereEqualTo("libraryId", id), "userName", "userId");
+            })));
+            body.addView(Ui.button(this, "مشاركة المكتبة",
+                    v -> shareLink(str(d, "name") + " في خيط\nkhayt://l/" + id)));
+            libraryStickers(id, owner, s);
+            if (!str(d, "pinned").isEmpty()) pinned(id, str(d, "pinned"), owner.equals(uid), s);
             feed(db.collection("posts").whereEqualTo("libraryId", id));
         }).addOnFailureListener(this::fail);
+    }
+
+    /** One sticker per account on a library: sending again replaces it. The latest twelve are shown. */
+    private void libraryStickers(String libId, String owner, int s) {
+        LinearLayout slot = Ui.column(this);
+        body.addView(slot);
+        DocumentReference mine = db.collection("libraries").document(libId).collection("stickers").document(uid);
+        slot.addView(Ui.button(this, "🧶 ضع ملصقك على المكتبة", v -> Stickers.pick(this, key -> {
+            Map<String, Object> m = new HashMap<>();
+            m.put("userName", myName);
+            m.put("sticker", key);
+            m.put("createdAt", FieldValue.serverTimestamp());
+            mine.set(m).addOnSuccessListener(r -> refresh()).addOnFailureListener(this::fail);
+        })));
+        db.collection("libraries").document(libId).collection("stickers")
+                .orderBy("createdAt", Query.Direction.DESCENDING).limit(12).get()
+                .addOnSuccessListener(q -> {
+                    if (s != screen) return;
+                    LinearLayout row = Ui.row(this);
+                    for (DocumentSnapshot d : q) {
+                        String from = d.getId();
+                        ImageView picture = Stickers.view(this, str(d, "sticker"));
+                        if (picture == null || blocked.contains(from)) continue;
+                        LinearLayout cell = Ui.column(this);
+                        cell.setGravity(Gravity.CENTER);
+                        cell.addView(picture, new LinearLayout.LayoutParams(Ui.dp(this, 100), Ui.dp(this, 100)));
+                        TextView name = Ui.text(this, str(d, "userName"), 12, false);
+                        name.setGravity(Gravity.CENTER);
+                        name.setSingleLine(true);
+                        cell.addView(name, new LinearLayout.LayoutParams(Ui.dp(this, 100), -2));
+                        Names.user(from, name::setText);
+                        picture.setOnClickListener(v -> open(() -> profile(from)));
+                        if (from.equals(uid) || owner.equals(uid) || admin) {
+                            picture.setOnLongClickListener(v -> {
+                                confirm("إزالة هذا الملصق؟", () -> d.getReference().delete()
+                                        .addOnSuccessListener(r -> refresh())
+                                        .addOnFailureListener(this::fail));
+                                return true;
+                            });
+                        }
+                        row.addView(cell);
+                    }
+                    HorizontalScrollView scroll = new HorizontalScrollView(this);
+                    scroll.addView(row);
+                    slot.addView(scroll);
+                }).addOnFailureListener(this::fail);
+    }
+
+    /** The pinned post, unless it was deleted, moved away or written by a blocked account. */
+    private void pinned(String libId, String postId, boolean mine, int s) {
+        LinearLayout slot = Ui.column(this);
+        body.addView(slot);
+        db.collection("posts").document(postId).get().addOnSuccessListener(p -> {
+            if (s != screen || !p.exists() || !str(p, "libraryId").equals(libId)
+                    || blocked.contains(str(p, "authorId"))) return;
+            slot.addView(Ui.label(this, "📌 منشور مثبّت", 14, true));
+            slot.addView(postCard(p));
+            if (mine) {
+                slot.addView(Ui.button(this, "إلغاء التثبيت",
+                        v -> LibraryTools.pin(this, libId, "", this::refresh)));
+            }
+        });
+    }
+
+    /** Join, ask to join, cancel the request or leave. Terms are accepted first. */
+    private void joinSection(DocumentSnapshot d, int s) {
+        String id = d.getId(), terms = str(d, "terms");
+        boolean approval = Boolean.TRUE.equals(d.getBoolean("approval"));
+        long version = num(d, "termsVersion");
+        DocumentReference lib = d.getReference();
+        DocumentReference link = db.collection("memberships").document(uid + "_" + id);
+        DocumentReference ask = lib.collection("requests").document(uid);
+        LinearLayout slot = Ui.column(this);
+        body.addView(slot);
+        link.get().addOnSuccessListener(l -> {
+            if (s != screen) return;
+            if (l.exists()) {
+                slot.addView(Ui.button(this, "مغادرة المكتبة", v -> confirm("مغادرة المكتبة؟", () -> {
+                    WriteBatch b = db.batch();
+                    b.delete(link);
+                    b.update(lib, "members", FieldValue.increment(-1));
+                    joined(b.commit());
+                })));
+                return;
+            }
+            Runnable join = () -> {
+                if (approval) {
+                    Map<String, Object> m = new HashMap<>();
+                    m.put("userName", myName);
+                    m.put("accepted", version);
+                    m.put("createdAt", FieldValue.serverTimestamp());
+                    joined(ask.set(m));
+                } else {
+                    WriteBatch b = db.batch();
+                    b.set(link, membership(uid, myName, d, version));
+                    b.update(lib, "members", FieldValue.increment(1));
+                    joined(b.commit());
+                }
+            };
+            Runnable start = () -> {
+                if (terms.isEmpty()) join.run();
+                else new AlertDialog.Builder(this).setTitle("شروط الانضمام").setMessage(terms)
+                        .setPositiveButton("أوافق", (x, w) -> join.run())
+                        .setNegativeButton("إلغاء", null).show();
+            };
+            ask.get().addOnSuccessListener(r -> {
+                if (s != screen) return;
+                boolean waiting = approval && r.exists() && num(r, "accepted") == version;
+                if (waiting) slot.addView(Ui.button(this, "⏳ إلغاء طلب الانضمام", v -> joined(ask.delete())));
+                else slot.addView(Ui.button(this, approval ? "طلب الانضمام" : "انضمام", v -> start.run()));
+            }).addOnFailureListener(this::fail);
+        }).addOnFailureListener(this::fail);
+    }
+
+    private void joined(Task<Void> write) {
+        write.addOnSuccessListener(r -> {
+            linksChanged();
+            refresh();
+        }).addOnFailureListener(this::fail);
+    }
+
+    private Map<String, Object> membership(String user, String name, DocumentSnapshot lib, long accepted) {
+        Map<String, Object> m = new HashMap<>();
+        m.put("userId", user);
+        m.put("userName", name);
+        m.put("libraryId", lib.getId());
+        m.put("libraryName", str(lib, "name"));
+        m.put("ownerId", str(lib, "ownerId"));
+        m.put("accepted", accepted);
+        return m;
+    }
+
+    private void editTerms(DocumentSnapshot d) {
+        LinearLayout box = Ui.column(this);
+        EditText terms = limit(Ui.input(this, "اكتب شروط الانضمام (اختياري)", true), 1000);
+        terms.setText(str(d, "terms"));
+        CheckBox approval = new CheckBox(this);
+        approval.setText("لا ينضم أحد إلا بموافقتي");
+        approval.setChecked(Boolean.TRUE.equals(d.getBoolean("approval")));
+        box.addView(terms);
+        box.addView(approval);
+        new AlertDialog.Builder(this).setTitle("شروط الانضمام").setView(box)
+                .setPositiveButton("حفظ", (x, w) -> {
+                    long version = num(d, "termsVersion") + (val(terms).equals(str(d, "terms")) ? 0 : 1);
+                    d.getReference().update("terms", val(terms), "approval", approval.isChecked(),
+                                    "termsVersion", version)
+                            .addOnSuccessListener(r -> refresh()).addOnFailureListener(this::fail);
+                })
+                .setNegativeButton("إلغاء", null).show();
+    }
+
+    private void requests(String libId) {
+        int s = clear();
+        heading.setText("طلبات الانضمام");
+        DocumentReference lib = db.collection("libraries").document(libId);
+        LinearLayout list = Ui.column(this);
+        body.addView(list);
+        paged(lib.collection("requests").orderBy(FieldPath.documentId()), null, 30, list, s, page -> {
+            for (DocumentSnapshot r : page) {
+                String user = r.getId();
+                LinearLayout card = personCard(user, str(r, "userName"), "يطلب الانضمام");
+                card.addView(Ui.button(this, "قبول", v -> lib.get().addOnSuccessListener(d -> {
+                    if (num(r, "accepted") != num(d, "termsVersion")) {
+                        Ui.toast(this, "تغيرت الشروط، على صاحب الطلب إرساله من جديد");
+                        return;
+                    }
+                    WriteBatch b = db.batch();
+                    b.set(db.collection("memberships").document(user + "_" + libId),
+                            membership(user, str(r, "userName"), d, num(r, "accepted")));
+                    b.update(lib, "members", FieldValue.increment(1), "lastMember", user);
+                    b.delete(r.getReference());
+                    b.commit().addOnSuccessListener(x -> refresh()).addOnFailureListener(this::fail);
+                }).addOnFailureListener(this::fail)));
+                card.addView(Ui.button(this, "رفض", v -> r.getReference().delete()
+                        .addOnSuccessListener(x -> refresh()).addOnFailureListener(this::fail)));
+                list.addView(card);
+            }
+        }, "لا توجد طلبات");
+    }
+
+    /** The owner's view of the members, with removal. */
+    private void members(String libId) {
+        int s = clear();
+        heading.setText("المنضمون");
+        LinearLayout list = Ui.column(this);
+        body.addView(list);
+        Query q = db.collection("memberships").whereEqualTo("libraryId", libId).orderBy(FieldPath.documentId());
+        paged(q, null, 50, list, s, page -> {
+            for (DocumentSnapshot m : page) {
+                String user = str(m, "userId");
+                LinearLayout card = personCard(user, str(m, "userName"), "عضو");
+                card.addView(Ui.button(this, "إزالة", v -> confirm("إزالة هذا العضو؟", () -> {
+                    WriteBatch b = db.batch();
+                    b.delete(m.getReference());
+                    b.update(db.collection("libraries").document(libId),
+                            "members", FieldValue.increment(-1), "lastMember", user);
+                    b.commit().addOnSuccessListener(x -> refresh()).addOnFailureListener(this::fail);
+                })));
+                list.addView(card);
+            }
+        }, "لا يوجد أحد بعد");
     }
 
     /** Join or follow: a link document plus a counter, written in one batch. */
@@ -1216,7 +1899,10 @@ public class MainActivity extends Activity {
                 if (on) b.delete(link);
                 else b.set(link, data);
                 b.update(target, counter, FieldValue.increment(on ? -1 : 1));
-                b.commit().addOnSuccessListener(r -> refresh()).addOnFailureListener(e -> {
+                b.commit().addOnSuccessListener(r -> {
+                    linksChanged();
+                    refresh();
+                }).addOnFailureListener(e -> {
                     v.setEnabled(true);
                     fail(e);
                 });
@@ -1227,20 +1913,23 @@ public class MainActivity extends Activity {
     private void people(Query q, String nameField, String idField) {
         int s = clear();
         heading.setText("القائمة");
-        loading(q.limit(100).get(), body).addOnSuccessListener(snap -> {
-            if (s != screen) return;
-            if (snap.isEmpty()) body.addView(Ui.text(this, "لا يوجد أحد بعد", 15, false));
+        LinearLayout list = Ui.column(this);
+        body.addView(list);
+        paged(q.orderBy(FieldPath.documentId()), null, 50, list, s, snap -> {
             for (DocumentSnapshot d : snap) {
                 LinearLayout card = Ui.card(this);
-                card.addView(Ui.text(this, str(d, nameField), 16, true));
+                TextView shownName = Ui.text(this, str(d, nameField), 16, true);
+                card.addView(shownName);
                 String id = str(d, idField);
+                if (idField.equals("libraryId")) Names.library(id, shownName::setText);
+                else Names.user(id, shownName::setText);
                 card.setOnClickListener(v -> open(() -> {
                     if (idField.equals("libraryId")) library(id);
                     else profile(id);
                 }));
-                body.addView(card);
+                list.addView(card);
             }
-        }).addOnFailureListener(this::fail);
+        }, "لا يوجد أحد بعد");
     }
 
     // ---------- profile ----------
@@ -1266,7 +1955,7 @@ public class MainActivity extends Activity {
             TextView name = Ui.text(this, str(d, "name"), 28, false);
             name.setTypeface(Typeface.createFromAsset(getAssets(), "fonts/ruqaa.ttf"));
             words.addView(name);
-            TextView domain = Ui.text(this, "✦ " + str(d, "domain"), 14, true);
+            TextView domain = Ui.label(this, "✦ " + str(d, "domain"), 14, true);
             domain.setTextColor(Ui.BLUE);
             words.addView(domain);
             top.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
@@ -1279,7 +1968,7 @@ public class MainActivity extends Activity {
             }
             identity.addView(top);
             if (!str(d, "bio").isEmpty()) identity.addView(Ui.text(this, str(d, "bio"), 15, false));
-            if (!str(d, "city").isEmpty()) identity.addView(Ui.text(this, "📍 " + str(d, "city"), 13, false));
+            if (!str(d, "city").isEmpty()) identity.addView(Ui.label(this, "📍 " + str(d, "city"), 13, false));
             Date joined = d.getDate("createdAt");
             if (joined != null) {
                 identity.addView(Ui.text(this, "انضم في " + new java.text.SimpleDateFormat(
@@ -1290,7 +1979,7 @@ public class MainActivity extends Activity {
                 if (LinkPreview.domain(url).isEmpty()) continue;
                 String label = String.valueOf(l.get("title"));
                 // The real site name is shown beside any label the owner chose.
-                TextView row = Ui.text(this, "🔗 " + (label.isEmpty() ? (Links.siteName(LinkPreview.domain(url)).isEmpty() ? ""
+                TextView row = Ui.label(this, "🔗 " + (label.isEmpty() ? (Links.siteName(LinkPreview.domain(url)).isEmpty() ? ""
                         : Links.siteName(LinkPreview.domain(url)) + " — ") : label + " — ")
                         + LinkPreview.domain(url), 15, true);
                 row.setTextColor(Ui.BLUE);
@@ -1320,11 +2009,7 @@ public class MainActivity extends Activity {
                 joinButton(db.collection("follows").document(uid + "_" + id), m,
                         d.getReference(), "followers", "متابعة", "إلغاء المتابعة", s);
                 if (blocked.contains(id)) {
-                    body.addView(Ui.button(this, "إلغاء الحظر", v -> db.collection("users").document(uid)
-                            .collection("blocked").document(id).delete().addOnSuccessListener(r -> {
-                                blocked.remove(id);
-                                refresh();
-                            })));
+                    body.addView(Ui.button(this, "إلغاء الحظر", v -> unblock(id)));
                 }
                 if (admin) {
                     body.addView(Ui.button(this, "إيقاف الحساب", v -> confirm("إيقاف هذا الحساب؟", () -> ban(id))));
@@ -1369,6 +2054,22 @@ public class MainActivity extends Activity {
             if (account != null) {
                 body.addView(Ui.text(this, "البريد (لا يظهر لغيرك): " + account.getEmail(), 13, false));
             }
+            EditText name = limit(Ui.input(this, "الاسم الظاهر", false), 40);
+            name.setText(str(d, "name"));
+            body.addView(Ui.text(this, "الاسم الظاهر (يتغير مرة كل 30 يوماً)", 14, false));
+            body.addView(name);
+            body.addView(Ui.button(this, "تغيير الاسم", v -> {
+                String typed = val(name);
+                if (typed.isEmpty() || typed.equals(str(d, "name"))) return;
+                confirm("تغيير اسمك إلى «" + typed + "»؟", () -> d.getReference()
+                        .update("name", typed, "nameAt", FieldValue.serverTimestamp())
+                        .addOnSuccessListener(r -> {
+                            myName = typed;
+                            Names.forget();
+                            Ui.toast(this, "تغيّر الاسم");
+                        })
+                        .addOnFailureListener(e -> Ui.toast(this, "تعذر التغيير (ربما غيّرته خلال 30 يوماً)")));
+            }));
             EditText bio = limit(Ui.input(this, "نبذة عنك", true), 300);
             bio.setText(str(d, "bio"));
             EditText city = limit(Ui.input(this, "المدينة أو البلد", false), 40);
@@ -1446,7 +2147,7 @@ public class MainActivity extends Activity {
                          List<DocumentSnapshot> libs) {
         for (int i = 0; i < tabs.length; i++) {
             tabs[i].setTextColor(i == chosen ? Ui.BLUE : Color.GRAY);
-            tabs[i].setText((i == chosen ? "● " : "") + new String[]{"المكتبات", "المنشورات", "الصلات"}[i]);
+            tabs[i].setText(Icons.text(this, (i == chosen ? "● " : "") + new String[]{"المكتبات", "المنشورات", "الصلات"}[i], Ui.BLUE));
         }
         content.removeAllViews();
         if (chosen == 0) {
@@ -1474,6 +2175,8 @@ public class MainActivity extends Activity {
         items.add("تغيير الصورة");
         items.add("المحفوظات");
         items.add("قناة تيليغرام");
+        items.add("أمان الحساب");
+        items.add("المحظورون");
         items.add("قوانين خيط");
         if (admin) items.add("لوحة المسؤول");
         items.add("تسجيل الخروج");
@@ -1481,6 +2184,12 @@ public class MainActivity extends Activity {
             switch (items.get(i)) {
                 case "قناة تيليغرام":
                     Telegram.setup(this, uid);
+                    break;
+                case "أمان الحساب":
+                    Account.security(this);
+                    break;
+                case "المحظورون":
+                    open(this::blockedList);
                     break;
                 case "المحفوظات":
                     open(this::savedPosts);
@@ -1504,10 +2213,12 @@ public class MainActivity extends Activity {
     private void myReposts() {
         int s = clear();
         heading.setText("إعادات النشر");
-        db.collection("reposts").whereEqualTo("userId", uid).limit(30).get().addOnSuccessListener(q -> {
-            if (s != screen) return;
-            for (DocumentSnapshot r : q) showPost(str(r, "postId"), s);
-        }).addOnFailureListener(this::fail);
+        LinearLayout list = Ui.column(this);
+        body.addView(list);
+        Query mine = db.collection("reposts").whereEqualTo("userId", uid).orderBy(FieldPath.documentId());
+        paged(mine, null, 30, list, s, page -> {
+            for (DocumentSnapshot r : page) showPost(str(r, "postId"), s);
+        }, null);
     }
 
     private void showPost(String postId, int s) {
@@ -1538,8 +2249,26 @@ public class MainActivity extends Activity {
                     card.addView(Ui.button(this, "حذف التعليق", v -> confirm("حذف التعليق؟",
                             () -> deleteComment(postId, commentId, r.getReference()))));
                 }
+                String reactionId = str(r, "reactionId");
+                if (!reactionId.isEmpty()) {
+                    LinearLayout shot = Ui.column(this);
+                    card.addView(shot);
+                    DocumentReference post = db.collection("posts").document(postId);
+                    DocumentReference reaction = post.collection("reactions").document(reactionId);
+                    reaction.get().addOnSuccessListener(x -> {
+                        if (x.exists()) shot.addView(Reactions.picture(this, x),
+                                new LinearLayout.LayoutParams(Ui.dp(this, 120), Ui.dp(this, 120)));
+                    });
+                    card.addView(Ui.button(this, "حذف التفاعل", v -> confirm("حذف التفاعل؟", () -> {
+                        WriteBatch b = db.batch();
+                        b.delete(reaction);
+                        b.update(post, "reactions", FieldValue.increment(-1), "lastReaction", reactionId);
+                        b.delete(r.getReference());
+                        b.commit().addOnSuccessListener(x -> refresh()).addOnFailureListener(this::fail);
+                    })));
+                }
                 card.addView(Ui.button(this, "عرض المنشور", v -> open(() -> showPost(postId, clear()))));
-                if (commentId.isEmpty()) card.addView(Ui.button(this, "حذف المنشور", v -> confirm("حذف المنشور؟", () -> {
+                if (commentId.isEmpty() && reactionId.isEmpty()) card.addView(Ui.button(this, "حذف المنشور", v -> confirm("حذف المنشور؟", () -> {
                     WriteBatch b = db.batch();
                     b.delete(db.collection("posts").document(postId));
                     b.delete(r.getReference());
@@ -1604,7 +2333,12 @@ public class MainActivity extends Activity {
         super.onActivityResult(request, result, data);
         if (result != RESULT_OK || data == null || data.getData() == null || uid == null) return;
         try {
-            if (request == PICK_AVATAR) {
+            if (request == PICK_REACTION && reactionPost != null) {
+                byte[] picture = Reactions.fromUri(this, data.getData());
+                if (picture != null) {
+                    Reactions.send(this, uid, myName, reactionPost, picture, reactionDone);
+                }
+            } else if (request == PICK_AVATAR) {
                 upload(data.getData(), 128, "avatars", uid, avatars);
             } else if (request == PICK_LIBRARY && coverTarget != null) {
                 noCover.remove(coverTarget);
