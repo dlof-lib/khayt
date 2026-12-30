@@ -289,7 +289,7 @@ final class Art {
 
     /** The post actions, each drawn with the thread. */
     static final class Action extends View {
-        static final int LIKE = 0, COMMENT = 1, REPOST = 2, QUOTE = 3, COPY = 4;
+        static final int LIKE = 0, COMMENT = 1, REPOST = 2, QUOTE = 3, COPY = 4, STICKER = 5;
         private static final int IDLE = 0xFF5E6E88, LOVE = 0xFFC2334D, AGAIN = 0xFF00796B;
         private final int kind;
         private long count;
@@ -337,7 +337,7 @@ final class Art {
         }
 
         private void describe() {
-            String[] names = {"إعجاب", "تعليقات", "إعادة نشر", "اقتباس", "نسخ النص"};
+            String[] names = {"إعجاب", "تعليقات", "إعادة نشر", "اقتباس", "نسخ النص", "إرسال ملصق"};
             setContentDescription(names[kind] + (kind <= REPOST ? " " + count : "") + (on ? "، مفعّل" : ""));
         }
 
@@ -378,6 +378,17 @@ final class Art {
                 p.moveTo(x - 4 * d, y - 11 * d);
                 p.lineTo(x + 9 * d, y - 11 * d);
                 p.lineTo(x + 9 * d, y + 6 * d);
+            } else if (kind == STICKER) {
+                // A ball of yarn with a face.
+                p.addCircle(x, y - d, 10 * d, Path.Direction.CW);
+                p.moveTo(x - 4 * d, y - 4 * d);
+                p.lineTo(x - 4 * d, y - 3 * d);
+                p.moveTo(x + 4 * d, y - 4 * d);
+                p.lineTo(x + 4 * d, y - 3 * d);
+                p.moveTo(x - 4 * d, y + 2 * d);
+                p.quadTo(x, y + 6 * d, x + 4 * d, y + 2 * d);
+                p.moveTo(x + 6 * d, y + 7 * d);
+                p.quadTo(x + 9 * d, y + 13 * d, x + 13 * d, y + 9 * d);
             } else if (kind == COMMENT) {
                 // A speech loop whose tail is the end of the thread.
                 p.moveTo(x - 10 * d, y + 12 * d);
