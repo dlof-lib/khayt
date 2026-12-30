@@ -174,7 +174,7 @@ final class ComposeTools {
     }
 
     private static SharedPreferences shelf(Activity a) {
-        String user = FirebaseAuth.getInstance().getUid();
+        String user = Accounts.auth().getUid();
         return a.getSharedPreferences("shelf_" + user, Activity.MODE_PRIVATE);
     }
 
@@ -239,7 +239,9 @@ final class ComposeTools {
         page.setPadding(Ui.dp(a, 20), Ui.dp(a, 8), Ui.dp(a, 20), Ui.dp(a, 8));
         String head = title.getText().toString().trim(), body = text.getText().toString();
         if (!head.isEmpty()) page.addView(Ui.text(a, head, 18, true));
-        page.addView(Ui.text(a, body.isEmpty() ? "لم تكتب شيئاً بعد" : underlined(body), 16, false));
+        TextView shown = Ui.text(a, "لم تكتب شيئاً بعد", 16, false);
+        if (!body.isEmpty()) shown.setText(underlined(body));
+        page.addView(shown);
         ScrollView scroll = new ScrollView(a);
         scroll.addView(page);
         new AlertDialog.Builder(a).setTitle("معاينة المنشور").setView(scroll)
