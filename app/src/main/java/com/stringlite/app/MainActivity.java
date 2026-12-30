@@ -927,7 +927,9 @@ public class MainActivity extends Activity {
                 Blob b = d.getBlob("body");
                 String all = str(d, "title") + " " + str(d, "authorName") + " " + str(d, "libraryName")
                         + " " + (b == null ? "" : Inline.plain(Gz.unpack(b.toBytes())));
-                if (TextSearch.matches(all, words)) list.addView(postCard(d));
+                // A hashtag matches only itself, not longer words that contain it.
+                boolean found = Hashtags.is(words) ? Hashtags.has(all, words) : TextSearch.matches(all, words);
+                if (found) list.addView(postCard(d));
             }
         }, "لا توجد نتائج");
     }
@@ -1556,6 +1558,17 @@ public class MainActivity extends Activity {
                 } else {
                     openLink(url);
                 }
+            });
+        }
+        java.util.regex.Matcher tags = Hashtags.TAG.matcher(shown);
+        while (tags.find()) {
+            // A # that is already part of a link stays with the link.
+            if (s.getSpans(tags.start(), tags.end(), ClickableSpan.class).length > 0) continue;
+            any = true;
+            String tag = tags.group();
+            clickable(s, tags.start(), tags.end(), () -> {
+                tapped[0] = true;
+                open(() -> search(tag));
             });
         }
         if (!any) return;
@@ -2387,6 +2400,7 @@ public class MainActivity extends Activity {
             // Order: cover, picture and numbers, about, actions, links, phone, then tabs.
             LinearLayout identity = Ui.card(this);
             identity.setPadding(0, 0, 0, 0);
+            identity.setBackground(rounded(Color.WHITE, 16));
             identity.setClipToOutline(true);
             FrameLayout banner = new FrameLayout(this);
             Art.Banner reflection = new Art.Banner(this, id);
@@ -2449,12 +2463,10 @@ public class MainActivity extends Activity {
                     facts.add("انضم في " + new java.text.SimpleDateFormat(
                             "MMMM yyyy", new java.util.Locale("ar")).format(joined));
                 }
-                // A short stitched strip; the whole text and its choices are in the sheet it opens.
+                // A short plain strip; the whole text and its choices are in the sheet it opens.
                 LinearLayout about = Ui.row(this);
                 about.setGravity(Gravity.CENTER_VERTICAL);
-                android.graphics.drawable.GradientDrawable cloth = pill(Color.rgb(247, 249, 253));
-                cloth.setStroke(Ui.dp(this, 1), Color.rgb(214, 176, 84), Ui.dp(this, 5), Ui.dp(this, 3));
-                about.setBackground(cloth);
+                about.setBackground(rounded(Color.rgb(244, 246, 250), 12));
                 about.setPadding(Ui.dp(this, 14), Ui.dp(this, 6), Ui.dp(this, 14), Ui.dp(this, 6));
                 LinearLayout inside = Ui.column(this);
                 TextView caption = Ui.text(this, me ? "نبذة عني" : "نبذة", 12, true);
@@ -2485,9 +2497,9 @@ public class MainActivity extends Activity {
             Runnable share = () -> shareLink(card.toString());
             LinearLayout actions = Ui.row(this);
             if (me) {
-                actions.addView(Ui.small(this, "تعديل الملف", v -> open(this::editProfile)));
-                actions.addView(Ui.small(this, "رقم الهاتف", v -> open(this::editPhone)));
-                actions.addView(Ui.small(this, "مشاركة", v -> share.run()));
+                actions.addView(soft(Ui.small(this, "تعديل الملف", v -> open(this::editProfile))));
+                actions.addView(soft(Ui.small(this, "رقم الهاتف", v -> open(this::editPhone))));
+                actions.addView(soft(Ui.small(this, "مشاركة", v -> share.run())));
                 body.addView(actions);
             } else {
                 Map<String, Object> m = new HashMap<>();
@@ -2497,7 +2509,7 @@ public class MainActivity extends Activity {
                 m.put("targetName", str(d, "name"));
                 LinearLayout follow = Ui.column(this);
                 actions.addView(follow, new LinearLayout.LayoutParams(0, -2, 1));
-                actions.addView(Ui.small(this, "مشاركة", v -> share.run()));
+                actions.addView(soft(Ui.small(this, "مشاركة", v -> share.run())));
                 body.addView(actions);
                 joinButton(follow, db.collection("follows").document(uid + "_" + id), m,
                         d.getReference(), "followers", "متابعة", "إلغاء المتابعة", s);
@@ -2534,6 +2546,24 @@ public class MainActivity extends Activity {
         bg.setColor(color);
         bg.setCornerRadius(Ui.dp(this, 20));
         return bg;
+    }
+
+    private android.graphics.drawable.GradientDrawable rounded(int color, int radius) {
+        android.graphics.drawable.GradientDrawable bg = pill(color);
+        bg.setCornerRadius(Ui.dp(this, radius));
+        return bg;
+    }
+
+    /** A flat fill that still ripples when pressed. */
+    private android.graphics.drawable.Drawable flat(int color) {
+        return new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x1F1565C0), rounded(color, 12), null);
+    }
+
+    private Button soft(Button b) {
+        b.setBackground(flat(Color.rgb(232, 240, 253)));
+        b.setStateListAnimator(null);
+        return b;
     }
 
     /** The full "about" text in a sheet rising from the bottom, with what can be done with it. */
@@ -2619,11 +2649,11 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    /** Links as small stitched tags in the site's colour, hung on golden threads. */
+    /** Links as plain chips; a small dot carries the site's colour. */
     private void profileLinks(List<Map<?, ?>> links, LinearLayout into) {
         Art.Flow row = new Art.Flow(this);
         // Three equal tags fill a line: the screen minus the page's padding and two gaps.
-        int third = (getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 38)) / 3; // 2dp spare for rounding
+        int third = (getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 42)) / 3; // a little spare so three always fit
         for (Map<?, ?> l : links) {
             String url = String.valueOf(l.get("url"));
             String host = LinkPreview.domain(url);
@@ -2635,18 +2665,21 @@ public class MainActivity extends Activity {
 
             LinearLayout tag = Ui.row(this);
             tag.setGravity(Gravity.CENTER_VERTICAL);
-            tag.setBackground(new Art.Tag(color, getResources().getDisplayMetrics().density));
-            // More room on the right, where the hole and its thread are.
-            tag.setPadding(Ui.dp(this, 6), Ui.dp(this, 3), Ui.dp(this, 16), Ui.dp(this, 3));
-            tag.setMinimumHeight(Ui.dp(this, 36));
+            tag.setBackground(flat(Color.WHITE));
+            tag.setPadding(Ui.dp(this, 8), Ui.dp(this, 5), Ui.dp(this, 8), Ui.dp(this, 5));
+            tag.setMinimumHeight(Ui.dp(this, 40));
+            View dot = new View(this);
+            dot.setBackground(pill(color));
+            tag.addView(dot, new LinearLayout.LayoutParams(Ui.dp(this, 8), Ui.dp(this, 8)));
 
             LinearLayout words = Ui.column(this);
             words.setPadding(0, 0, 0, 0);
+            words.setMinimumWidth(0);
             TextView title = oneLine(Ui.text(this, label, 11, true), android.text.TextUtils.TruncateAt.END);
-            title.setTextColor(Color.WHITE);
+            title.setTextColor(Color.rgb(25, 30, 40));
             // The real site stays visible; a long one is cut at the start so its true ending shows.
             TextView site = oneLine(Ui.text(this, host.startsWith("www.") ? host.substring(4) : host, 9, false), android.text.TextUtils.TruncateAt.START);
-            site.setTextColor(0xD9FFFFFF);
+            site.setTextColor(Color.rgb(96, 110, 135));
             for (TextView line : new TextView[]{title, site}) {
                 line.setPadding(0, 0, 0, 0);
                 words.addView(line, new LinearLayout.LayoutParams(-1, -2));
@@ -2661,16 +2694,15 @@ public class MainActivity extends Activity {
         into.addView(row, new LinearLayout.LayoutParams(-1, -2));
     }
 
-    /** The owner's libraries, each a slim stitched book with its whole picture. */
+    /** The owner's libraries, each a plain row with its whole picture. */
     private void libraryBooks(LinearLayout into, List<DocumentSnapshot> libs) {
         for (DocumentSnapshot d : libs) {
             String id = d.getId();
             String name = str(d, "name");
             LinearLayout book = Ui.row(this);
             book.setGravity(Gravity.CENTER_VERTICAL);
-            book.setBackground(new Art.Book(Art.cloth(id), getResources().getDisplayMetrics().density));
-            // The spine is on the right, the ribbon on the left.
-            book.setPadding(Ui.dp(this, 36), Ui.dp(this, 10), Ui.dp(this, 26), Ui.dp(this, 10));
+            book.setBackground(flat(Color.WHITE));
+            book.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10));
 
             FrameLayout front = new FrameLayout(this);
             android.graphics.drawable.GradientDrawable frame = pill(Art.cloth(id));
