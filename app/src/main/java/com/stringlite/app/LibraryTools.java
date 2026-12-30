@@ -21,7 +21,7 @@ import java.util.List;
 /** What the owner of a library can do with it. The server rules check each action again. */
 final class LibraryTools {
     /** Must stay the same as the list in firestore.rules. */
-    static final String[] CATEGORIES = {"عام", "أدب", "شعر", "قصة", "فكر", "علوم", "تقنية", "تاريخ", "أخرى"};
+    static final String[] CATEGORIES = {"عام", "أدب", "شعر", "قصة", "فكر", "علوم", "تقنية", "ذكاء اصطناعي", "برمجة", "تصميم", "أعمال", "صحة", "رياضة", "تاريخ", "أخرى"};
 
     static void edit(Activity a, DocumentSnapshot library, Runnable done) {
         LinearLayout box = Ui.column(a);
