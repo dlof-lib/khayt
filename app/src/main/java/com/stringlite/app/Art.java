@@ -211,6 +211,230 @@ final class Art {
         }
     }
 
+    /** The profile cover: a mirror image of the person's picture, or their own colour without one. */
+    static final class Banner extends View {
+        private final int color;
+        private android.graphics.Bitmap image;
+
+        void setImage(android.graphics.Bitmap picture) {
+            // A small, lightly blurred copy, so the cover does not compete with the picture itself.
+            image = Blur.of(android.graphics.Bitmap.createScaledBitmap(picture, 160, 160, true), 2);
+            invalidate();
+        }
+
+        Banner(Context c, String id) {
+            super(c);
+            color = cloth(id);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight(), d = getResources().getDisplayMetrics().density;
+            c.drawColor(color);
+            if (image != null) {
+                float side = Math.max(w, h);
+                float left = (w - side) / 2, up = (h - side) * 0.3f; // favour the face
+                c.save();
+                c.clipRect(0, 0, w, h);
+                c.scale(-1, 1, w / 2, h / 2); // the mirror
+                c.drawBitmap(image, null, new android.graphics.RectF(left, up, left + side, up + side),
+                        new Paint(Paint.FILTER_BITMAP_FLAG));
+                c.restore();
+                c.drawColor(0x40000000); // keeps the menu button readable
+            }
+            for (int i = 0; i < 3; i++) {
+                float y = h * (0.25f + 0.22f * i);
+                Path p = new Path();
+                p.moveTo(0, y);
+                p.cubicTo(w * 0.3f, y - 34 * d, w * 0.6f, y + 34 * d, w, y - 8 * d);
+                c.drawPath(p, thread(i == 1 ? GOLD : 0x55FFFFFF, 2 * d, 0));
+            }
+        }
+    }
+
+    /** The frame of the profile picture: a white rim with a soft shadow and a gold to blue ring. */
+    static final class Halo extends View {
+        Halo(Context c) {
+            super(c);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float d = getResources().getDisplayMetrics().density;
+            float x = getWidth() / 2f, y = getHeight() / 2f, r = Math.min(x, y) - 6 * d;
+            Paint disc = fill(Color.WHITE);
+            disc.setShadowLayer(5 * d, 0, 2 * d, 0x66000000);
+            c.drawCircle(x, y, r, disc);
+            Paint ring = thread(GOLD, 4 * d, 0);
+            ring.setShader(new android.graphics.SweepGradient(x, y,
+                    new int[]{GOLD, Ui.BLUE, 0xFF4FC3F7, GOLD}, null));
+            c.drawCircle(x, y, r - 2 * d, ring);
+        }
+    }
+
+    /** Small items side by side, centred, starting on the right and wrapping when a line is full. */
+    static final class Flow extends android.view.ViewGroup {
+        Flow(Context c) {
+            super(c);
+        }
+
+        private int gap() {
+            return Math.round(6 * getResources().getDisplayMetrics().density);
+        }
+
+        /** The index after the last child that fits on the line starting at from. */
+        private int lineEnd(int from, int room) {
+            int used = getChildAt(from).getMeasuredWidth(), i = from + 1;
+            while (i < getChildCount() && used + gap() + getChildAt(i).getMeasuredWidth() <= room) {
+                used += gap() + getChildAt(i++).getMeasuredWidth();
+            }
+            return i;
+        }
+
+        private int tallest(int from, int to) {
+            int h = 0;
+            for (int i = from; i < to; i++) h = Math.max(h, getChildAt(i).getMeasuredHeight());
+            return h;
+        }
+
+        @Override
+        protected void onMeasure(int w, int h) {
+            int width = MeasureSpec.getSize(w), room = width - getPaddingLeft() - getPaddingRight();
+            for (int i = 0; i < getChildCount(); i++) {
+                int set = getChildAt(i).getLayoutParams().width;
+                getChildAt(i).measure(set > 0 ? MeasureSpec.makeMeasureSpec(set, MeasureSpec.EXACTLY)
+                        : MeasureSpec.makeMeasureSpec(room, MeasureSpec.AT_MOST),
+                        MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+            }
+            int height = getPaddingTop() + getPaddingBottom();
+            for (int from = 0; from < getChildCount(); ) {
+                int to = lineEnd(from, room);
+                height += tallest(from, to) + (from == 0 ? 0 : gap());
+                from = to;
+            }
+            setMeasuredDimension(width, height);
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            int room = r - l - getPaddingLeft() - getPaddingRight(), y = getPaddingTop();
+            for (int from = 0; from < getChildCount(); ) {
+                int to = lineEnd(from, room), used = -gap();
+                for (int i = from; i < to; i++) used += getChildAt(i).getMeasuredWidth() + gap();
+                int x = getPaddingLeft() + (room + used) / 2; // right edge of the line
+                for (int i = from; i < to; i++) {
+                    android.view.View child = getChildAt(i);
+                    child.layout(x - child.getMeasuredWidth(), y, x, y + child.getMeasuredHeight());
+                    x -= child.getMeasuredWidth() + gap();
+                }
+                y += tallest(from, to) + gap();
+                from = to;
+            }
+        }
+    }
+
+    /** A cloth label: pointed on the right, stitched in gold, with a hole that a thread runs through. */
+    static final class Tag extends android.graphics.drawable.Drawable {
+        private final int color;
+        private final float d;
+
+        Tag(int color, float density) {
+            this.color = color;
+            this.d = density;
+        }
+
+        private Path outline(float in) {
+            float w = getBounds().width() - in, h = getBounds().height() - in;
+            float point = 10 * d, round = Math.max(2 * d, 7 * d - in), mid = getBounds().height() / 2f;
+            Path p = new Path();
+            p.moveTo(in + round, in);
+            p.lineTo(w - point, in);
+            p.lineTo(w - 2 * d, mid - 4 * d);
+            p.quadTo(w, mid, w - 2 * d, mid + 4 * d);
+            p.lineTo(w - point, h);
+            p.lineTo(in + round, h);
+            p.quadTo(in, h, in, h - round);
+            p.lineTo(in, in + round);
+            p.quadTo(in, in, in + round, in);
+            p.close();
+            return p;
+        }
+
+        @Override
+        public void draw(Canvas c) {
+            float w = getBounds().width(), mid = getBounds().height() / 2f;
+            c.drawPath(outline(0), fill(color));
+            c.drawPath(outline(2.5f * d), thread(GOLD, d, 3 * d));
+            float x = w - 9 * d;
+            c.drawCircle(x, mid, 2.5f * d, fill(0xFFF3F6FB));
+            c.drawCircle(x, mid, 2.5f * d, thread(GOLD, 1.2f * d, 0));
+            Path loose = new Path();
+            loose.moveTo(x, mid);
+            loose.cubicTo(x + 4 * d, mid - 7 * d, x + 6 * d, mid - d, w, mid - 9 * d);
+            c.drawPath(loose, thread(GOLD, 1.2f * d, 0));
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+        }
+
+        @Override
+        public void setColorFilter(android.graphics.ColorFilter filter) {
+        }
+
+        @Override
+        public int getOpacity() {
+            return android.graphics.PixelFormat.TRANSLUCENT;
+        }
+    }
+
+    /** A closed book seen from the front: coloured spine on the right, gold stitching and a ribbon. */
+    static final class Book extends android.graphics.drawable.Drawable {
+        private final int color;
+        private final float d;
+
+        Book(int color, float density) {
+            this.color = color;
+            this.d = density;
+        }
+
+        @Override
+        public void draw(Canvas c) {
+            float w = getBounds().width(), h = getBounds().height(), round = 12 * d;
+            android.graphics.RectF all = new android.graphics.RectF(d, d, w - d, h - d);
+            Path shape = new Path();
+            shape.addRoundRect(all, round, round, Path.Direction.CW);
+            c.save();
+            c.clipPath(shape);
+            c.drawColor(Color.WHITE);
+            c.drawRect(w - 16 * d, 0, w, h, fill(color));
+            c.drawLine(w - 8 * d, 6 * d, w - 8 * d, h - 6 * d, thread(GOLD, 1.5f * d, 4 * d));
+            Path ribbon = new Path();
+            ribbon.moveTo(14 * d, 0);
+            ribbon.lineTo(26 * d, 0);
+            ribbon.lineTo(26 * d, 26 * d);
+            ribbon.lineTo(20 * d, 20 * d);
+            ribbon.lineTo(14 * d, 26 * d);
+            ribbon.close();
+            c.drawPath(ribbon, fill(GOLD));
+            c.restore();
+            c.drawPath(shape, thread((color & 0x00FFFFFF) | 0x66000000, d, 0));
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+        }
+
+        @Override
+        public void setColorFilter(android.graphics.ColorFilter filter) {
+        }
+
+        @Override
+        public int getOpacity() {
+            return android.graphics.PixelFormat.TRANSLUCENT;
+        }
+    }
+
     /** Numbers shown as knots tied along one thread. */
     static final class Knots extends View {
         private final String[] labels;
