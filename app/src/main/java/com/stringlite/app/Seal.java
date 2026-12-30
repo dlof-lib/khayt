@@ -22,11 +22,29 @@ final class Seal extends Drawable {
         c.translate(getBounds().left, getBounds().top);
         c.scale(getBounds().width() / 24f, getBounds().height() / 24f);
 
-        Path body = shield ? shield() : star(12, 11.5f, 10.2f);
+        Path body = shield ? shield() : scallop();
         paint.setStyle(Paint.Style.FILL);
         paint.setShader(new LinearGradient(4, 2, 20, 22, mix(color, Color.WHITE, 0.3f), color, Shader.TileMode.CLAMP));
         c.drawPath(body, paint);
         paint.setShader(null);
+
+        // A soft light on the upper half, then a thin inner ring.
+        c.save();
+        c.clipPath(body);
+        paint.setColor(0x30FFFFFF);
+        c.drawOval(-3, -9, 27, 11, paint);
+        c.restore();
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(0.7f);
+        paint.setColor(0x99FFFFFF);
+        if (shield) {
+            c.save();
+            c.scale(0.8f, 0.8f, 12, 12);
+            c.drawPath(body, paint);
+            c.restore();
+        } else {
+            c.drawCircle(12, 12, 8, paint);
+        }
 
         paint.setColor(Color.WHITE);
         if (symbol == 0) {
@@ -58,6 +76,19 @@ final class Seal extends Drawable {
             float x = 12 + (float) (r * Math.cos(angle)), y = 12 + (float) (r * Math.sin(angle));
             if (i == 0) p.moveTo(x, y);
             else p.lineTo(x, y);
+        }
+        p.close();
+        return p;
+    }
+
+    /** Ten rounded petals around the middle. */
+    private static Path scallop() {
+        Path p = new Path();
+        for (int i = 0; i <= 10; i++) {
+            double valley = Math.PI * 2 * i / 10, peak = valley - Math.PI / 10;
+            float x = 12 + (float) (9.8 * Math.cos(valley)), y = 12 + (float) (9.8 * Math.sin(valley));
+            if (i == 0) p.moveTo(x, y);
+            else p.quadTo(12 + (float) (13 * Math.cos(peak)), 12 + (float) (13 * Math.sin(peak)), x, y);
         }
         p.close();
         return p;
