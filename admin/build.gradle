@@ -14,6 +14,15 @@ android {
         resValue 'string', 'app_id', google.client[0].client_info.mobilesdk_app_id
         resValue 'string', 'project_id', google.project_info.project_id
     }
+    sourceSets {
+        main {
+            java {
+                srcDir '../app/src/main/java'
+                include 'com/stringlite/admin/**', 'com/stringlite/app/PostText.java',
+                        'com/stringlite/app/Gz.java', 'com/stringlite/app/Mix.java'
+            }
+        }
+    }
     signingConfigs {
         debug {
             storeFile rootProject.file('app/debug.keystore')
