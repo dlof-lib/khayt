@@ -45,12 +45,13 @@ final class Badges {
             if (!d.exists()) return;
             boolean library = key.startsWith("l_");
             int color = COLORS[pick(d, "color", COLORS.length)];
-            Seal seal = new Seal(color, pick(d, "symbol", SYMBOLS.length), library, Ui.dp(a, 20));
-            seal.setBounds(0, 0, Ui.dp(a, 20), Ui.dp(a, 20));
+            Seal seal = new Seal(color, pick(d, "symbol", SYMBOLS.length), library, Ui.dp(a, 24));
+            seal.setBounds(0, 0, Ui.dp(a, 24), Ui.dp(a, 24));
             t.setCompoundDrawablesRelative(seal, null, null, null);
             android.graphics.drawable.GradientDrawable pill = new android.graphics.drawable.GradientDrawable();
-            pill.setColor(Seal.mix(color, Color.WHITE, 0.91f));
-            pill.setStroke(Ui.dp(a, 1), Seal.mix(color, Color.WHITE, 0.7f));
+            pill.setOrientation(android.graphics.drawable.GradientDrawable.Orientation.TL_BR);
+            pill.setColors(new int[]{Seal.mix(color, Color.WHITE, 0.82f), Seal.mix(color, Color.WHITE, 0.95f)});
+            pill.setStroke(Ui.dp(a, 1), Seal.mix(color, Color.WHITE, 0.6f));
             pill.setCornerRadius(Ui.dp(a, 20));
             t.setBackground(pill);
             t.setText(library ? "مكتبة موثقة" : "حساب موثق");
@@ -63,6 +64,20 @@ final class Badges {
     private static int pick(DocumentSnapshot d, String field, int size) {
         Long n = d.getLong(field);
         return n == null || n < 0 || n >= size ? 0 : n.intValue();
+    }
+
+    /** Puts the seal on the picture of a verified account. */
+    static void mark(Face face, String id) {
+        String key = "u_" + id;
+        Task<DocumentSnapshot> task = known.get(key);
+        if (task == null || (task.isComplete() && !task.isSuccessful())) {
+            task = doc("verified", key).get();
+            known.put(key, task);
+        }
+        task.addOnSuccessListener(d -> {
+            if (d.exists()) face.mark(new Seal(COLORS[pick(d, "color", COLORS.length)],
+                    pick(d, "symbol", SYMBOLS.length), false, Ui.dp(face.getContext(), 20)));
+        });
     }
 
     /** For the owner: customise a granted mark, or ask for one. */
