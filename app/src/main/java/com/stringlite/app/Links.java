@@ -16,7 +16,10 @@ final class Links {
     static String siteName(String domain) {
         String[][] known = {{"youtube.com", "يوتيوب"}, {"youtu.be", "يوتيوب"}, {"x.com", "إكس"},
                 {"instagram.com", "إنستغرام"}, {"facebook.com", "فيسبوك"}, {"t.me", "تيليغرام"},
-                {"tiktok.com", "تيك توك"}, {"github.com", "غيت هب"}};
+                {"tiktok.com", "تيك توك"}, {"github.com", "غيت هب"},
+                {"vimeo.com", "فيميو"}, {"soundcloud.com", "ساوند كلاود"}, {"spotify.com", "سبوتيفاي"},
+                {"linkedin.com", "لينكدإن"}, {"snapchat.com", "سناب شات"}, {"threads.net", "ثريدز"},
+                {"threads.com", "ثريدز"}, {"wa.me", "واتساب"}, {"twitch.tv", "تويتش"}};
         for (String[] k : known) {
             if (domain.equals(k[0]) || domain.endsWith("." + k[0])) return k[1];
         }
