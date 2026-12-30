@@ -152,7 +152,7 @@ final class Reactions {
     }
 
     private static DocumentReference post(String postId) {
-        return FirebaseFirestore.getInstance().collection("posts").document(postId);
+        return Accounts.db().collection("posts").document(postId);
     }
 
     /** Adds or replaces my reaction. The counter on the post moves only for a new one. */
@@ -163,7 +163,7 @@ final class Reactions {
         m.put("userName", myName);
         m.put("image", Blob.fromBytes(picture));
         m.put("createdAt", FieldValue.serverTimestamp());
-        FirebaseFirestore.getInstance().runTransaction(t -> {
+        Accounts.db().runTransaction(t -> {
             boolean had = t.get(mine).exists();
             t.set(mine, m);
             if (!had) t.update(post, "reactions", FieldValue.increment(1), "lastReaction", uid);
@@ -175,7 +175,7 @@ final class Reactions {
     private static void remove(Activity a, String postId, String from, Runnable done) {
         DocumentReference post = post(postId);
         DocumentReference reaction = post.collection("reactions").document(from);
-        FirebaseFirestore.getInstance().runTransaction(t -> {
+        Accounts.db().runTransaction(t -> {
             if (!t.get(reaction).exists()) return false;
             t.delete(reaction);
             t.update(post, "reactions", FieldValue.increment(-1), "lastReaction", from);
