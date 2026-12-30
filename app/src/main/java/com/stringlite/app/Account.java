@@ -40,7 +40,7 @@ final class Account {
     }
 
     private static void change(Activity a, boolean password, String old, String value) {
-        FirebaseUser u = FirebaseAuth.getInstance().getCurrentUser();
+        FirebaseUser u = Accounts.auth().getCurrentUser();
         if (u == null || u.getEmail() == null) return;
         u.reauthenticate(EmailAuthProvider.getCredential(u.getEmail(), old))
                 .addOnSuccessListener(r -> (password ? u.updatePassword(value) : u.verifyBeforeUpdateEmail(value))
