@@ -66,6 +66,7 @@ service cloud.firestore {
     match /admins/{uid} { allow get: if signedIn() && me() == uid; allow write: if false; }
     match /banned/{uid} {
       allow get: if signedIn() && (me() == uid || isAdmin());
+      allow list: if isAdmin();
       allow write: if isAdmin();
     }
 
