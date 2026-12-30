@@ -11,7 +11,7 @@ final class Links {
             "(?<![\\w@./])(?:https?://|www\\.)[^\\s<>\"'،؛«»]+", Pattern.CASE_INSENSITIVE);
 
     /** Links that open a profile or a post inside the app. */
-    static final Pattern INSIDE = Pattern.compile("khayt://([up])/([A-Za-z0-9_-]{1,128})");
+    static final Pattern INSIDE = Pattern.compile("khayt://([upl])/([A-Za-z0-9_-]{1,128})");
 
     static String siteName(String domain) {
         String[][] known = {{"youtube.com", "يوتيوب"}, {"youtu.be", "يوتيوب"}, {"x.com", "إكس"},
