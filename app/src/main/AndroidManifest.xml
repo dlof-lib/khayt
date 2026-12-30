@@ -25,6 +25,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="khayt" android:host="u" />
                 <data android:scheme="khayt" android:host="p" />
+                <data android:scheme="khayt" android:host="l" />
             </intent-filter>
         </activity>
         <activity android:name=".ImageActivity" android:exported="false" />
