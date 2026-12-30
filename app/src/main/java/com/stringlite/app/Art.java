@@ -398,7 +398,7 @@ final class Art {
 
     /** The post actions, each drawn with the thread. */
     static final class Action extends View {
-        static final int LIKE = 0, COMMENT = 1, REPOST = 2, QUOTE = 3, COPY = 4, STICKER = 5;
+        static final int LIKE = 0, COMMENT = 1, REPOST = 2, SAVE = 3, STICKER = 4;
         private static final int IDLE = 0xFF5E6E88, LOVE = 0xFFC2334D, AGAIN = 0xFF00796B;
         private final int kind;
         private long count;
@@ -446,7 +446,7 @@ final class Art {
         }
 
         private void describe() {
-            String[] names = {"إعجاب", "تعليقات", "إعادة نشر", "اقتباس", "نسخ النص", "إرسال ملصق"};
+            String[] names = {"إعجاب", "تعليقات", "إعادة نشر", "حفظ", "إرسال ملصق"};
             setContentDescription(names[kind] + (kind <= REPOST ? " " + count : "") + (on ? "، مفعّل" : ""));
         }
 
@@ -461,7 +461,7 @@ final class Art {
             float d = getResources().getDisplayMetrics().density;
             boolean counted = kind <= REPOST;
             float x = getWidth() / 2f - (counted ? 10 * d : 0), y = getHeight() / 2f;
-            int color = !on ? IDLE : kind == LIKE ? LOVE : AGAIN;
+            int color = !on ? IDLE : kind == LIKE ? LOVE : kind == SAVE ? Ui.BLUE : AGAIN;
             Paint line = thread(color, 2 * d, 0);
             Path p = new Path();
             if (kind == LIKE) {
@@ -482,22 +482,32 @@ final class Art {
                 p.moveTo(x - 4 * d, y + 11 * d);
                 p.lineTo(x - 9 * d, y + 6 * d);
                 p.lineTo(x - 3 * d, y + 4 * d);
-            } else if (kind == COPY) {
-                p.addRoundRect(new RectF(x - 9 * d, y - 6 * d, x + 4 * d, y + 11 * d), 3 * d, 3 * d, Path.Direction.CW);
-                p.moveTo(x - 4 * d, y - 11 * d);
-                p.lineTo(x + 9 * d, y - 11 * d);
-                p.lineTo(x + 9 * d, y + 6 * d);
+            } else if (kind == SAVE) {
+                // A bookmark.
+                p.moveTo(x - 7 * d, y - 11 * d);
+                p.lineTo(x + 7 * d, y - 11 * d);
+                p.lineTo(x + 7 * d, y + 11 * d);
+                p.lineTo(x, y + 5 * d);
+                p.lineTo(x - 7 * d, y + 11 * d);
+                p.close();
             } else if (kind == STICKER) {
-                // A ball of yarn with a face.
-                p.addCircle(x, y - d, 10 * d, Path.Direction.CW);
+                // A sticker with its corner peeling off, and a smile.
+                p.moveTo(x + 2 * d, y + 11 * d);
+                p.lineTo(x - 5 * d, y + 11 * d);
+                p.quadTo(x - 11 * d, y + 11 * d, x - 11 * d, y + 5 * d);
+                p.lineTo(x - 11 * d, y - 5 * d);
+                p.quadTo(x - 11 * d, y - 11 * d, x - 5 * d, y - 11 * d);
+                p.lineTo(x + 5 * d, y - 11 * d);
+                p.quadTo(x + 11 * d, y - 11 * d, x + 11 * d, y - 5 * d);
+                p.lineTo(x + 11 * d, y + 2 * d);
+                p.lineTo(x + 2 * d, y + 11 * d);
+                p.quadTo(x + 2 * d, y + 2 * d, x + 11 * d, y + 2 * d);
                 p.moveTo(x - 4 * d, y - 4 * d);
                 p.lineTo(x - 4 * d, y - 3 * d);
                 p.moveTo(x + 4 * d, y - 4 * d);
                 p.lineTo(x + 4 * d, y - 3 * d);
                 p.moveTo(x - 4 * d, y + 2 * d);
-                p.quadTo(x, y + 6 * d, x + 4 * d, y + 2 * d);
-                p.moveTo(x + 6 * d, y + 7 * d);
-                p.quadTo(x + 9 * d, y + 13 * d, x + 13 * d, y + 9 * d);
+                p.quadTo(x - d, y + 5 * d, x + 2 * d, y + 3 * d);
             } else if (kind == COMMENT) {
                 // A speech loop whose tail is the end of the thread.
                 p.moveTo(x - 10 * d, y + 12 * d);
@@ -505,17 +515,10 @@ final class Art {
                 p.cubicTo(x - 16 * d, y - 2 * d, x - 9 * d, y - 11 * d, x, y - 11 * d);
                 p.cubicTo(x + 14 * d, y - 11 * d, x + 14 * d, y + 8 * d, x, y + 8 * d);
                 p.quadTo(x - 3 * d, y + 8 * d, x - 6 * d, y + 6 * d);
-            } else {
-                // Quotation marks: two knots with their ends.
-                for (int i = 0; i < 2; i++) {
-                    float qx = x + (i == 0 ? -6 : 6) * d;
-                    p.addCircle(qx, y - 3 * d, 4 * d, Path.Direction.CW);
-                    p.moveTo(qx + 4 * d, y - 3 * d);
-                    p.quadTo(qx + 4 * d, y + 6 * d, qx - 3 * d, y + 9 * d);
-                }
             }
 
             float fillIn = Math.max(0, (progress - 0.6f) / 0.4f);
+            if (kind == SAVE && on) c.drawPath(p, fill(color));
             if (kind == LIKE && on) {
                 Paint inside = fill(LOVE);
                 inside.setAlpha(Math.round(255 * fillIn));
@@ -530,7 +533,9 @@ final class Art {
                 PathMeasure measure = new PathMeasure(p, false);
                 Path part = new Path();
                 float[] tip = new float[2];
-                if (kind == LIKE) {
+                if (kind == SAVE) {
+                    c.drawPath(p, line);
+                } else if (kind == LIKE) {
                     float length = measure.getLength() * progress;
                     measure.getSegment(0, length, part, true);
                     measure.getPosTan(length, tip, null);
