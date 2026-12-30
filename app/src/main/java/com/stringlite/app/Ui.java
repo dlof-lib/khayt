@@ -57,6 +57,13 @@ final class Ui {
         return t;
     }
 
+    /** A label of the app's own that starts with a symbol. */
+    static TextView label(Activity a, String s, int size, boolean bold) {
+        TextView t = text(a, s, size, bold);
+        t.setText(Icons.text(a, s, t.getCurrentTextColor()));
+        return t;
+    }
+
     static EditText input(Activity a, String hint, boolean multi) {
         EditText e = new EditText(a);
         e.setHint(hint);
@@ -71,7 +78,7 @@ final class Ui {
 
     static Button button(Activity a, String s, View.OnClickListener click) {
         Button b = new Button(a);
-        b.setText(s);
+        b.setText(Icons.text(a, s, Color.rgb(13, 71, 161)));
         b.setAllCaps(false);
         b.setOnClickListener(click);
         GradientDrawable bg = new GradientDrawable();
