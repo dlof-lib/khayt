@@ -1711,18 +1711,27 @@ public class MainActivity extends Activity {
             }
             EditText title = limit(Ui.input(this, "العنوان (اختياري)", false), 100);
             EditText text = limit(Ui.input(this, "اكتب أو الصق نصك… ويمكنك لصق رابط https", true), 40000);
-            body.addView(lib);
-            body.addView(title);
-            body.addView(text);
-            TextView count = Ui.text(this, "0 / 40000", 12, false);
-            text.addTextChangedListener(new TextWatcher() {
-                public void beforeTextChanged(CharSequence c, int a, int b, int n) { }
-                public void onTextChanged(CharSequence c, int a, int b, int n) { count.setText(c.length() + " / 40000");
-                    count.setTextColor(c.length() > 38000 ? android.graphics.Color.RED : android.graphics.Color.GRAY);
-                }
-                public void afterTextChanged(Editable e) { }
-            });
-            body.addView(count);
+            // Where it goes, then one quiet sheet to write on, then the tools.
+            LinearLayout where = Ui.row(this);
+            where.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            where.addView(Ui.text(this, "النشر في", 14, false));
+            where.addView(lib, new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1));
+            body.addView(where);
+            LinearLayout sheet = Ui.card(this);
+            title.setBackground(null);
+            title.setTextSize(19);
+            title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            text.setBackground(null);
+            text.setTextSize(17);
+            text.setMinLines(10);
+            text.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+            text.setLineSpacing(0, 1.3f);
+            View line = new View(this);
+            line.setBackgroundColor(android.graphics.Color.rgb(230, 235, 244));
+            sheet.addView(title);
+            sheet.addView(line, new LinearLayout.LayoutParams(-1, Ui.dp(this, 1)));
+            sheet.addView(text);
+            body.addView(sheet);
             body.addView(ComposeTools.bar(this, title, text));
             LinearLayout slot = Ui.column(this);
             body.addView(slot);
@@ -1763,12 +1772,19 @@ public class MainActivity extends Activity {
             }
             livePreview(text, slot, card, state);
             if (quoteId != null) body.addView(quoteBox(quoteId));
-            CheckBox byAi = new CheckBox(this);
+            android.widget.Switch byAi = new android.widget.Switch(this);
             byAi.setText("مكتوب بالذكاء الاصطناعي");
-            body.addView(byAi);
-            CheckBox toChannel = new CheckBox(this);
+            LinearLayout options = Ui.card(this);
+            byAi.setMinHeight(Ui.dp(this, 48));
+            toChannel.setMinHeight(Ui.dp(this, 48));
+            options.addView(byAi);
+            android.widget.Switch toChannel = new android.widget.Switch(this);
             toChannel.setText("انشر أيضاً في قناتي على تيليغرام");
-            if (Telegram.linked(this, uid)) body.addView(toChannel);
+            if (Telegram.linked(this, uid)) options.addView(toChannel);
+            body.addView(options);
+            android.widget.ProgressBar wait = new android.widget.ProgressBar(this);
+            wait.setVisibility(View.GONE);
+            body.addView(wait);
             body.addView(Ui.primary(this, "نشر", v -> {
                 if (val(text).isEmpty()) {
                     Ui.toast(this, "النص فارغ");
@@ -1779,6 +1795,8 @@ public class MainActivity extends Activity {
                     return;
                 }
                 v.setEnabled(false);
+                ((android.widget.Button) v).setText("جارٍ النشر…");
+                wait.setVisibility(View.VISIBLE);
                 DocumentSnapshot l = mine.get(lib.getSelectedItemPosition());
                 Map<String, Object> m = new HashMap<>();
                 m.put("authorId", uid);
@@ -1807,6 +1825,8 @@ public class MainActivity extends Activity {
                         })
                         .addOnFailureListener(e -> {
                             v.setEnabled(true);
+                            ((android.widget.Button) v).setText("نشر");
+                            wait.setVisibility(View.GONE);
                             fail(e);
                         });
                 String url = Links.first(Inline.strip(val(text)));
