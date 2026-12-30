@@ -33,7 +33,7 @@ final class Names {
         String key = collection + "/" + id;
         Task<DocumentSnapshot> t = known.get(key);
         if (t == null || (t.isComplete() && !t.isSuccessful())) {
-            t = FirebaseFirestore.getInstance().collection(collection).document(id).get();
+            t = Accounts.db().collection(collection).document(id).get();
             known.put(key, t);
         }
         // If the lookup fails or the document is gone, the stored copy stays on screen.
