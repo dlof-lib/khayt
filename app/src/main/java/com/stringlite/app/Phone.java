@@ -47,7 +47,7 @@ final class Phone {
     }
 
     private static DocumentReference doc(String uid) {
-        return FirebaseFirestore.getInstance().collection("phones").document(uid);
+        return Accounts.db().collection("phones").document(uid);
     }
 
     /** Adds the number and its actions to a profile, only if the server lets this viewer read it. */
