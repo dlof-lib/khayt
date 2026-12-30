@@ -112,7 +112,7 @@ service cloud.firestore {
       allow read: if signedIn();
       allow write: if active() && me() == uid
         && request.resource.data.keys().hasOnly(['data'])
-        && request.resource.data.data is bytes && request.resource.data.data.size() < 30000;
+        && request.resource.data.data is bytes && request.resource.data.data.size() < 100000;
     }
 
     match /libraries/{id} {
@@ -137,7 +137,7 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','about','category','pinned'])
         && str(request.resource.data.name, 40)
         && request.resource.data.get('about', '') is string && request.resource.data.get('about', '').size() <= 300
-        && request.resource.data.get('category', 'عام') in ['عام','أدب','شعر','قصة','فكر','علوم','تقنية','تاريخ','أخرى']
+        && request.resource.data.get('category', 'عام') in ['عام','أدب','شعر','قصة','فكر','علوم','تقنية','ذكاء اصطناعي','برمجة','تصميم','أعمال','صحة','رياضة','تاريخ','أخرى']
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['pinned'])
             || request.resource.data.pinned == ''
             || get(/databases/$(database)/documents/posts/$(request.resource.data.pinned)).data.libraryId == id);
@@ -176,7 +176,7 @@ service cloud.firestore {
       allow write: if active()
         && get(/databases/$(database)/documents/libraries/$(id)).data.ownerId == me()
         && request.resource.data.keys().hasOnly(['data'])
-        && request.resource.data.data is bytes && request.resource.data.data.size() < 60000;
+        && request.resource.data.data is bytes && request.resource.data.data.size() < 160000;
       allow delete: if isAdmin()
         || (active() && get(/databases/$(database)/documents/libraries/$(id)).data.ownerId == me());
     }
@@ -184,7 +184,7 @@ service cloud.firestore {
     match /posts/{id} {
       allow read: if signedIn();
       allow create: if active()
-        && request.resource.data.keys().hasOnly(['authorId','authorName','libraryId','libraryName','title','body','likes','reposts','comments','quoteId','link','linkTitle','linkImage','createdAt'])
+        && request.resource.data.keys().hasOnly(['authorId','authorName','libraryId','libraryName','title','body','likes','reposts','comments','quoteId','link','linkTitle','linkImage','createdAt','ai'])
         && request.resource.data.authorId == me() && request.resource.data.authorName == myName()
         && get(/databases/$(database)/documents/libraries/$(request.resource.data.libraryId)).data.ownerId == me()
         && get(/databases/$(database)/documents/libraries/$(request.resource.data.libraryId)).data.name == request.resource.data.libraryName
@@ -196,9 +196,10 @@ service cloud.firestore {
             && request.resource.data.link.size() <= 500 && request.resource.data.link.matches('(?i)https://.+')))
         && request.resource.data.get('linkTitle', '') is string && request.resource.data.get('linkTitle', '').size() <= 150
         && (!('linkImage' in request.resource.data) || (request.resource.data.linkImage is bytes
-            && request.resource.data.linkImage.size() < 40000))
+            && request.resource.data.linkImage.size() < 100000))
         && (!('quoteId' in request.resource.data)
             || exists(/databases/$(database)/documents/posts/$(request.resource.data.quoteId)))
+        && request.resource.data.get('ai', false) is bool
         && request.resource.data.createdAt == request.time
         && id.matches('[0-9]{13}_[0-9a-f]{8}')
         && 9999999999999 - int(id.split('_')[0]) > request.time.toMillis() - 3600000
