@@ -1,6 +1,14 @@
 plugins { id 'com.android.application' }
 evaluationDependsOn(':app') // يستعمل مفتاح التوقيع نفسه الذي ينشئه التطبيق
 def google = new groovy.json.JsonSlurper().parse(rootProject.file('app/google-services.json'))
+// المشرف يحتاج ملفين فقط من التطبيق، فننسخهما وحدهما كي لا تُترجم معه بقية ملفاته.
+def shared = tasks.register('copySharedSources', Sync) {
+    from(rootProject.file('app/src/main/java')) {
+        include 'com/stringlite/app/Gz.java', 'com/stringlite/app/Mix.java'
+    }
+    into "$buildDir/shared"
+}
+tasks.configureEach { if (name == 'preBuild') dependsOn shared }
 android {
     namespace 'com.stringlite.admin'
     compileSdk 35
@@ -15,13 +23,7 @@ android {
         resValue 'string', 'project_id', google.project_info.project_id
     }
     sourceSets {
-        main {
-            java {
-                srcDir '../app/src/main/java'
-                include 'com/stringlite/admin/**', 'com/stringlite/app/PostText.java',
-                        'com/stringlite/app/Gz.java', 'com/stringlite/app/Mix.java'
-            }
-        }
+        main { java { srcDir "$buildDir/shared" } }
     }
     signingConfigs {
         debug {
