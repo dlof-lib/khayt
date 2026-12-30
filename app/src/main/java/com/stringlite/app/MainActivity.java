@@ -1022,6 +1022,8 @@ public class MainActivity extends Activity {
         head.addView(menu);
         head.setOnClickListener(v -> open(() -> profile(author)));
         card.addView(head);
+        card.addView(Badges.chip(this, "u_" + author));
+        if (!libId.isEmpty()) card.addView(Badges.chip(this, "l_" + libId));
         if (Boolean.TRUE.equals(d.getBoolean("ai"))) card.addView(aiBadge());
         if (!title.isEmpty()) card.addView(Ui.text(this, title, 18, true));
         TextView content = Ui.text(this, text, prefs().getInt("font", 16), false);
@@ -2088,6 +2090,9 @@ public class MainActivity extends Activity {
             Art.YarnHeader header = new Art.YarnHeader(this, id, str(d, "name"), num(d, "members"));
             body.addView(header);
             cover(id, header::setImage);
+            body.addView(Badges.chip(this, "l_" + id));
+            if (owner.equals(uid)) body.addView(Ui.button(this, "توثيق المكتبة",
+                    v -> Badges.manage(this, "l_" + id, str(d, "name"), this::refresh)));
             if (!str(d, "category").isEmpty()) {
                 TextView category = Ui.label(this, "✦ " + str(d, "category"), 14, true);
                 category.setTextColor(Ui.BLUE);
@@ -2430,6 +2435,11 @@ public class MainActivity extends Activity {
             name.setGravity(Gravity.CENTER);
             name.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), 0);
             identity.addView(name);
+            TextView mark = Badges.chip(this, "u_" + id);
+            ((LinearLayout.LayoutParams) mark.getLayoutParams()).gravity = Gravity.CENTER_HORIZONTAL;
+            identity.addView(mark);
+            if (id.equals(uid)) identity.addView(Ui.button(this, "التوثيق",
+                    v -> Badges.manage(this, "u_" + id, str(d, "name"), this::refresh)));
             if (!str(d, "domain").isEmpty()) {
                 TextView domain = Ui.label(this, "✦ " + str(d, "domain"), 12, true);
                 domain.setTextColor(Ui.BLUE);
