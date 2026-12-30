@@ -20,6 +20,14 @@ service cloud.firestore {
     }
 
     // The comment counter moves only together with the comment named in lastComment.
+    function reactionCounter(postId) {
+      let reaction = /databases/$(database)/documents/posts/$(postId)/reactions/$(request.resource.data.lastReaction);
+      let before = resource.data.get('reactions', 0);
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions','lastReaction']) && (
+        (!exists(reaction) && existsAfter(reaction) && request.resource.data.reactions == before + 1) ||
+        (exists(reaction) && !existsAfter(reaction) && request.resource.data.reactions == before - 1));
+    }
+
     function commentCounter(postId) {
       let comment = /databases/$(database)/documents/posts/$(postId)/comments/$(request.resource.data.lastComment);
       let before = resource.data.get('comments', 0);
@@ -39,6 +47,20 @@ service cloud.firestore {
         && (v.size() < 1 || okLink(v[0])) && (v.size() < 2 || okLink(v[1]))
         && (v.size() < 3 || okLink(v[2])) && (v.size() < 4 || okLink(v[3]))
         && (v.size() < 5 || okLink(v[4]));
+    }
+
+    function lib(id) { return get(/databases/$(database)/documents/libraries/$(id)).data; }
+    function blockedByOwner(id) {
+      return exists(/databases/$(database)/documents/users/$(lib(id).ownerId)/blocked/$(me()));
+    }
+
+    // The owner adds (after a request) or removes one member, named in lastMember.
+    function ownerStep(id) {
+      let link = /databases/$(database)/documents/memberships/$(request.resource.data.lastMember + '_' + id);
+      return resource.data.ownerId == me() && request.resource.data.lastMember != me()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members','lastMember'])
+        && ((!exists(link) && existsAfter(link) && request.resource.data.members == resource.data.members + 1)
+          || (exists(link) && !existsAfter(link) && request.resource.data.members == resource.data.members - 1));
     }
 
     match /admins/{uid} { allow get: if signedIn() && me() == uid; allow write: if false; }
@@ -62,6 +84,11 @@ service cloud.firestore {
         && request.resource.data.get('bio', '') is string && request.resource.data.get('bio', '').size() <= 300
         && request.resource.data.get('city', '') is string && request.resource.data.get('city', '').size() <= 40
         && okLinks(request.resource.data.get('links', []));
+      // A new name at most once in 30 days. Copies elsewhere are old; the app shows this one.
+      allow update: if active() && me() == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','nameAt'])
+        && str(request.resource.data.name, 40) && request.resource.data.nameAt == request.time
+        && (!('nameAt' in resource.data) || request.time > resource.data.nameAt + duration.value(30, 'd'));
       match /blocked/{other} { allow read, write: if signedIn() && me() == uid; }
     }
 
@@ -96,6 +123,52 @@ service cloud.firestore {
         && str(request.resource.data.name, 40) && request.resource.data.members == 0;
       allow update: if active()
         && step('members', /databases/$(database)/documents/memberships/$(me() + '_' + id));
+      allow update: if active() && ownerStep(id);
+      // Join conditions. Changing the terms raises their version by one.
+      allow update: if active() && resource.data.ownerId == me()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['terms','termsVersion','approval'])
+        && request.resource.data.get('terms', '') is string && request.resource.data.get('terms', '').size() <= 1000
+        && request.resource.data.get('approval', false) is bool
+        && request.resource.data.get('termsVersion', 0) == resource.data.get('termsVersion', 0)
+            + (request.resource.data.get('terms', '') == resource.data.get('terms', '') ? 0 : 1);
+      // The owner edits the name, the description, the category and the pinned post, never the count.
+      // The pinned post is checked only when it changes, so a deleted post does not block other edits.
+      allow update: if active() && resource.data.ownerId == me()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','about','category','pinned'])
+        && str(request.resource.data.name, 40)
+        && request.resource.data.get('about', '') is string && request.resource.data.get('about', '').size() <= 300
+        && request.resource.data.get('category', 'عام') in ['عام','أدب','شعر','قصة','فكر','علوم','تقنية','تاريخ','أخرى']
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['pinned'])
+            || request.resource.data.pinned == ''
+            || get(/databases/$(database)/documents/posts/$(request.resource.data.pinned)).data.libraryId == id);
+      allow delete: if active() && resource.data.ownerId == me() && resource.data.members == 0;
+    }
+
+    // A request to join a library that needs its owner's approval.
+    match /libraries/{id}/requests/{uid} {
+      allow get: if signedIn() && (me() == uid || lib(id).ownerId == me());
+      allow list: if signedIn() && lib(id).ownerId == me();
+      allow create, update: if active() && me() == uid && lib(id).ownerId != me()
+        && request.resource.data.keys().hasOnly(['userName','accepted','createdAt'])
+        && request.resource.data.userName == myName()
+        && request.resource.data.accepted == lib(id).get('termsVersion', 0)
+        && request.resource.data.createdAt == request.time
+        && !blockedByOwner(id);
+      allow delete: if signedIn() && (me() == uid || lib(id).ownerId == me());
+    }
+
+    // Stickers left on a library: one per account. The sender or the library owner may remove it.
+    match /libraries/{id}/stickers/{uid} {
+      allow read: if signedIn();
+      allow create, update: if active() && me() == uid
+        && request.resource.data.keys().hasOnly(['userName','sticker','createdAt'])
+        && request.resource.data.userName == myName()
+        && request.resource.data.sticker in
+            ['ahsant','hob','mubdi','allah','dahik','muaththir','tafkir','dahsha','shukran','muwafiq','sabah','zidna']
+        && request.resource.data.createdAt == request.time
+        && !exists(/databases/$(database)/documents/users/$(get(/databases/$(database)/documents/libraries/$(id)).data.ownerId)/blocked/$(me()));
+      allow delete: if signedIn() && ((active() && (me() == uid
+        || get(/databases/$(database)/documents/libraries/$(id)).data.ownerId == me())) || isAdmin());
     }
 
     match /libraryImages/{id} {
@@ -104,7 +177,8 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/libraries/$(id)).data.ownerId == me()
         && request.resource.data.keys().hasOnly(['data'])
         && request.resource.data.data is bytes && request.resource.data.data.size() < 60000;
-      allow delete: if isAdmin();
+      allow delete: if isAdmin()
+        || (active() && get(/databases/$(database)/documents/libraries/$(id)).data.ownerId == me());
     }
 
     match /posts/{id} {
@@ -133,14 +207,42 @@ service cloud.firestore {
         step('likes', /databases/$(database)/documents/likes/$(me() + '_' + id)) ||
         step('reposts', /databases/$(database)/documents/reposts/$(me() + '_' + id)) ||
         commentCounter(id));
+      // Kept apart: a post without comments or reactions lacks the field the other check reads.
+      allow update: if active() && reactionCounter(id);
+      // The author moves a post between their own libraries.
+      allow update: if active() && resource.data.authorId == me()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['libraryId','libraryName'])
+        && get(/databases/$(database)/documents/libraries/$(request.resource.data.libraryId)).data.ownerId == me()
+        && get(/databases/$(database)/documents/libraries/$(request.resource.data.libraryId)).data.name == request.resource.data.libraryName;
       allow delete: if isAdmin() || (active() && resource.data.authorId == me());
+
+      // A reaction is a small picture from the sender's phone: one per account on a post.
+      match /reactions/{rid} {
+        allow read: if signedIn();
+        allow create, update: if active() && me() == rid
+          && request.resource.data.keys().hasOnly(['userName','image','createdAt'])
+          && request.resource.data.userName == myName()
+          && request.resource.data.image is bytes && request.resource.data.image.size() < 30000
+          && request.resource.data.createdAt == request.time
+          && !exists(/databases/$(database)/documents/users/$(get(/databases/$(database)/documents/posts/$(id)).data.authorId)/blocked/$(me()))
+          && (exists(/databases/$(database)/documents/posts/$(id)/reactions/$(rid))
+              || getAfter(/databases/$(database)/documents/posts/$(id)).data.reactions
+                 == get(/databases/$(database)/documents/posts/$(id)).data.get('reactions', 0) + 1);
+        allow delete: if active()
+          && (me() == rid || isAdmin() || get(/databases/$(database)/documents/posts/$(id)).data.authorId == me())
+          && getAfter(/databases/$(database)/documents/posts/$(id)).data.reactions
+             == get(/databases/$(database)/documents/posts/$(id)).data.reactions - 1;
+      }
 
       match /comments/{cid} {
         allow read: if signedIn();
         allow create: if active()
-          && request.resource.data.keys().hasOnly(['authorId','authorName','text','createdAt'])
+          && request.resource.data.keys().hasOnly(['authorId','authorName','text','createdAt','sticker'])
+          && (!('sticker' in request.resource.data) || request.resource.data.sticker in
+              ['ahsant','hob','mubdi','allah','dahik','muaththir','tafkir','dahsha','shukran','muwafiq','sabah','zidna'])
           && request.resource.data.authorId == me() && request.resource.data.authorName == myName()
           && str(request.resource.data.text, 1000) && request.resource.data.createdAt == request.time
+          && !exists(/databases/$(database)/documents/users/$(get(/databases/$(database)/documents/posts/$(id)).data.authorId)/blocked/$(me()))
           && getAfter(/databases/$(database)/documents/posts/$(id)).data.lastComment == cid
           && getAfter(/databases/$(database)/documents/posts/$(id)).data.comments
              == get(/databases/$(database)/documents/posts/$(id)).data.get('comments', 0) + 1;
@@ -176,14 +278,27 @@ service cloud.firestore {
 
     match /memberships/{id} {
       allow read: if signedIn();
-      allow create: if active() && id == me() + '_' + request.resource.data.libraryId
-        && request.resource.data.keys().hasOnly(['userId','userName','libraryId','libraryName','ownerId'])
-        && request.resource.data.userId == me() && request.resource.data.userName == myName()
-        && request.resource.data.ownerId == get(/databases/$(database)/documents/libraries/$(request.resource.data.libraryId)).data.ownerId
-        && request.resource.data.libraryName == get(/databases/$(database)/documents/libraries/$(request.resource.data.libraryId)).data.name
-        && counted(/databases/$(database)/documents/libraries/$(request.resource.data.libraryId), 'members', 1);
-      allow delete: if active() && resource.data.userId == me()
-        && counted(/databases/$(database)/documents/libraries/$(resource.data.libraryId), 'members', -1);
+      // Either I join an open library myself, or its owner accepts my request.
+      allow create: if active() && id == request.resource.data.userId + '_' + request.resource.data.libraryId
+        && request.resource.data.keys().hasOnly(['userId','userName','libraryId','libraryName','ownerId','accepted'])
+        && request.resource.data.ownerId == lib(request.resource.data.libraryId).ownerId
+        && request.resource.data.libraryName == lib(request.resource.data.libraryId).name
+        && request.resource.data.get('accepted', 0) == lib(request.resource.data.libraryId).get('termsVersion', 0)
+        && counted(/databases/$(database)/documents/libraries/$(request.resource.data.libraryId), 'members', 1)
+        && ((request.resource.data.userId == me() && request.resource.data.userName == myName()
+             && !lib(request.resource.data.libraryId).get('approval', false)
+             && !blockedByOwner(request.resource.data.libraryId))
+          || (request.resource.data.ownerId == me()
+             && getAfter(/databases/$(database)/documents/libraries/$(request.resource.data.libraryId)).data.lastMember == request.resource.data.userId
+             && get(/databases/$(database)/documents/libraries/$(request.resource.data.libraryId)/requests/$(request.resource.data.userId)).data.userName == request.resource.data.userName
+             && get(/databases/$(database)/documents/libraries/$(request.resource.data.libraryId)/requests/$(request.resource.data.userId)).data.accepted == request.resource.data.get('accepted', 0)
+             && !existsAfter(/databases/$(database)/documents/libraries/$(request.resource.data.libraryId)/requests/$(request.resource.data.userId))));
+      // A member leaves, or the owner removes them.
+      allow delete: if active()
+        && counted(/databases/$(database)/documents/libraries/$(resource.data.libraryId), 'members', -1)
+        && (resource.data.userId == me()
+          || (resource.data.ownerId == me()
+              && getAfter(/databases/$(database)/documents/libraries/$(resource.data.libraryId)).data.lastMember == resource.data.userId));
     }
 
     match /follows/{id} {
@@ -192,6 +307,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['userId','userName','targetId','targetName'])
         && request.resource.data.userId == me() && request.resource.data.userName == myName()
         && request.resource.data.targetId != me()
+        && !exists(/databases/$(database)/documents/users/$(request.resource.data.targetId)/blocked/$(me()))
         && request.resource.data.targetName == get(/databases/$(database)/documents/users/$(request.resource.data.targetId)).data.name
         && counted(/databases/$(database)/documents/users/$(request.resource.data.targetId), 'followers', 1);
       allow delete: if active() && resource.data.userId == me()
@@ -201,9 +317,13 @@ service cloud.firestore {
     match /reports/{id} {
       allow create: if active()
         && request.resource.data.userId == me()
-        && request.resource.data.keys().hasOnly(['userId','postId','authorId','reason','commentId'])
+        && request.resource.data.keys().hasOnly(['userId','postId','authorId','reason','commentId','reactionId'])
         && str(request.resource.data.reason, 60)
-        && (('commentId' in request.resource.data)
+        && (('reactionId' in request.resource.data)
+          ? (id == me() + '_r_' + request.resource.data.postId + '_' + request.resource.data.reactionId
+             && request.resource.data.authorId == request.resource.data.reactionId
+             && exists(/databases/$(database)/documents/posts/$(request.resource.data.postId)/reactions/$(request.resource.data.reactionId)))
+          : ('commentId' in request.resource.data)
           ? (id == me() + '_' + request.resource.data.commentId
              && request.resource.data.authorId == get(/databases/$(database)/documents/posts/$(request.resource.data.postId)/comments/$(request.resource.data.commentId)).data.authorId)
           : (id == me() + '_' + request.resource.data.postId
