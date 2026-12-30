@@ -104,6 +104,7 @@ public class MainActivity extends Activity {
     private final List<Runnable> back = new ArrayList<>();
     private String inside; // a khayt:// link waiting to be opened
     private String shared; // text sent from another app, waiting for the compose screen
+    private String sharedTitle = ""; // and the title it came with, if any
     private final Handler typing = new Handler(Looper.getMainLooper());
     private int screen; // lets late callbacks know the screen has changed
     private boolean followingOnly; // which home feed is shown
@@ -114,8 +115,9 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         setTheme(R.style.AppTheme); // the splash theme has done its job
         super.onCreate(state);
-        auth = FirebaseAuth.getInstance();
-        db = FirebaseFirestore.getInstance();
+        Accounts.init(this);
+        auth = Accounts.auth();
+        db = Accounts.db();
         getWindow().getDecorView().setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
 
         LinearLayout root = Ui.column(this);
@@ -192,8 +194,23 @@ public class MainActivity extends Activity {
         root.addView(nav);
         setContentView(root);
         watchCrashes();
-        if (state == null) takeShared(getIntent());
+        if (state == null) {
+            int slot = getIntent().getIntExtra("slot", -1);
+            if (Accounts.saved().contains(slot)) Accounts.use(slot);
+            auth = Accounts.auth();
+            db = Accounts.db();
+            takeShared(getIntent());
+        } else {
+            inside = state.getString("inside");
+        }
+        Notifier.schedule(this);
         start();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putString("inside", inside);
     }
 
     private void openInside() {
@@ -208,17 +225,26 @@ public class MainActivity extends Activity {
 
     private void takeShared(Intent i) {
         if (i != null && Intent.ACTION_VIEW.equals(i.getAction()) && i.getData() != null) {
-            inside = i.getData().toString();
+            // Other apps may add a tracking tail or a closing slash.
+            inside = i.getData().toString().replaceFirst("[?#].*$", "").replaceFirst("/+$", "");
         }
         if (i == null || !Intent.ACTION_SEND.equals(i.getAction())) return;
         CharSequence t = i.getCharSequenceExtra(Intent.EXTRA_TEXT);
-        if (t != null) shared = t.toString();
+        if (t == null) return;
+        shared = Incoming.text(t.toString());
+        CharSequence subject = i.getCharSequenceExtra(Intent.EXTRA_SUBJECT);
+        sharedTitle = subject == null ? "" : Incoming.title(subject.toString());
     }
 
     @Override
     protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
         takeShared(i);
+        int slot = i.getIntExtra("slot", -1);
+        if (slot != Accounts.current() && Accounts.saved().contains(slot)) {
+            switchTo(slot);
+            return;
+        }
         if (nav.getVisibility() != View.VISIBLE) return;
         if (shared != null) open(() -> compose(null));
         else if (inside != null) openInside();
@@ -321,6 +347,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (net != null) net.stop();
+        typing.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
 
@@ -382,6 +409,7 @@ public class MainActivity extends Activity {
             return;
         }
         uid = u.getUid();
+        Accounts.remember("", String.valueOf(u.getEmail()));
         splash();
         db.collection("users").document(uid).get().addOnSuccessListener(me -> {
             if (!me.exists()) {
@@ -389,11 +417,13 @@ public class MainActivity extends Activity {
                 return;
             }
             myName = str(me, "name");
+            Accounts.remember(myName, String.valueOf(u.getEmail()));
             db.collection("banned").document(uid).get().addOnSuccessListener(b -> {
                 if (b.exists()) {
                     clear();
                     nav.setVisibility(View.GONE);
                     body.addView(Ui.text(this, "أوقف المسؤول هذا الحساب.", 18, true));
+                    body.addView(Ui.button(this, "تبديل الحساب", v -> accounts()));
                     body.addView(Ui.button(this, "تسجيل الخروج", v -> logout()));
                     return;
                 }
@@ -411,6 +441,7 @@ public class MainActivity extends Activity {
                                         tab(this::home);
                                         if (shared != null) open(() -> compose(null));
                                         else if (inside != null) openInside();
+                                        askToNotify();
                                     });
                         });
             }).addOnFailureListener(this::offline);
@@ -422,11 +453,19 @@ public class MainActivity extends Activity {
         stale = true;
         body.addView(Ui.text(this, Net.explain(e), 16, false));
         body.addView(Ui.primary(this, "إعادة المحاولة", v -> start()));
+        if (Accounts.saved().size() > 1) body.addView(Ui.button(this, "تبديل الحساب", v -> accounts()));
         body.addView(Ui.button(this, "تسجيل الخروج", v -> logout()));
     }
 
     private void logout() {
+        if (uid != null) Notifier.forget(this, uid);
         auth.signOut();
+        Accounts.forgetCurrent();
+        List<Integer> others = Accounts.saved();
+        if (!others.isEmpty()) {
+            switchTo(others.get(0));
+            return;
+        }
         admin = false;
         blocked.clear();
         followingOnly = false;
@@ -434,6 +473,27 @@ public class MainActivity extends Activity {
         libCategory = libWords = "";
         Names.forget();
         start();
+    }
+
+    /** The saved accounts, the current one marked, and a way to add another. */
+    private void accounts() {
+        List<Integer> slots = Accounts.saved();
+        List<String> names = new ArrayList<>();
+        for (int slot : slots) names.add((slot == Accounts.current() ? "✓ " : "") + Accounts.label(slot));
+        if (Accounts.free() >= 0) names.add("+ إضافة حساب");
+        new AlertDialog.Builder(this).setTitle("تبديل الحساب")
+                .setItems(names.toArray(new String[0]), (dialog, i) -> {
+                    int slot = i < slots.size() ? slots.get(i) : Accounts.free();
+                    if (slot != Accounts.current()) switchTo(slot);
+                })
+                .setNegativeButton("إلغاء", null).show();
+    }
+
+    /** A fresh screen, so nothing of the previous account stays in memory. */
+    private void switchTo(int slot) {
+        Accounts.use(slot);
+        Names.forget();
+        recreate();
     }
 
     private void login() {
@@ -459,6 +519,9 @@ public class MainActivity extends Activity {
                     });
         }));
         body.addView(Ui.button(this, "إنشاء حساب جديد", v -> register()));
+        if (!Accounts.saved().isEmpty()) {
+            body.addView(Ui.button(this, "العودة إلى حساب محفوظ", v -> accounts()));
+        }
         body.addView(Ui.button(this, "نسيت كلمة المرور", v -> {
             if (val(mail).isEmpty()) {
                 Ui.toast(this, "اكتب بريدك أولاً");
@@ -545,6 +608,67 @@ public class MainActivity extends Activity {
     }
 
     // ---------- posts ----------
+
+    /** Android 13 and later asks once before an app may notify. */
+    private void askToNotify() {
+        if (Notifier.hours(this) == 0 || Notifier.allowed(this) || prefs().getBoolean("askedNotify", false)) return;
+        prefs().edit().putBoolean("askedNotify", true).apply();
+        requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 1);
+    }
+
+    private void notices() {
+        int s = clear();
+        heading.setText("الإشعارات");
+        int hours = Notifier.hours(this);
+        if (!Notifier.allowed(this)) {
+            body.addView(Ui.text(this, "إشعارات الهاتف غير مسموحة لخيط", 14, false));
+            body.addView(Ui.button(this, "السماح من إعدادات الهاتف", v -> startActivity(
+                    new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName()))));
+        }
+        body.addView(Ui.text(this, "الفحص في الخلفية (قد يؤخره الهاتف لتوفير البطارية)", 14, false));
+        int[] every = {0, 1, 3, 6};
+        String[] names = {"إيقاف", "ساعة", "3 ساعات", "6 ساعات"};
+        int chosen = 0;
+        for (int i = 0; i < every.length; i++) {
+            if (every[i] == hours) chosen = i;
+        }
+        body.addView(choices(names, chosen, i -> {
+            Notifier.setHours(this, every[i]);
+            askToNotify();
+            refresh();
+        }));
+        CheckBox posts = new CheckBox(this);
+        posts.setText("منشورات من أتابعهم ومكتباتي");
+        posts.setChecked(Notifier.settings(this).getBoolean("posts", true));
+        posts.setOnCheckedChangeListener((v, on) -> Notifier.settings(this).edit().putBoolean("posts", on).apply());
+        body.addView(posts);
+        body.addView(Ui.primary(this, "تحقق الآن", v -> {
+            v.setEnabled(false);
+            android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                Notifier.checkAll(app);
+                runOnUiThread(() -> {
+                    if (s == screen) refresh();
+                });
+            }).start();
+        }));
+        org.json.JSONArray log = Notifier.read(this, uid);
+        if (log.length() == 0) body.addView(Ui.text(this, "لا جديد بعد", 15, false));
+        for (int i = 0; i < log.length(); i++) {
+            org.json.JSONObject n = log.optJSONObject(i);
+            if (n == null) continue;
+            LinearLayout card = Ui.card(this);
+            card.addView(Ui.text(this, n.optString("text"), 15, false));
+            card.addView(Ui.text(this, ago(new Date(n.optLong("at"))), 12, false));
+            String link = n.optString("link");
+            card.setOnClickListener(v -> {
+                inside = link;
+                openInside();
+            });
+            body.addView(card);
+        }
+    }
 
     private void home() {
         clear();
@@ -1096,6 +1220,7 @@ public class MainActivity extends Activity {
         List<String> items = new ArrayList<>();
         items.add(saved().contains(postId) ? "إزالة من المحفوظات" : "حفظ المنشور");
         items.add("مشاركة رابط المنشور");
+        items.add("نسخ رابط المنشور");
         items.add("إرسال إلى تيليغرام");
         if (author.equals(uid) && Telegram.linked(this, uid)) items.add("نشر في قناتي");
         items.add("تحميل كنص");
@@ -1120,8 +1245,11 @@ public class MainActivity extends Activity {
                     saved().edit().remove(postId).apply();
                     refresh();
                     break;
+                case "نسخ رابط المنشور":
+                    copyLink(ShareLinks.url("p", postId));
+                    break;
                 case "مشاركة رابط المنشور":
-                    shareLink("khayt://p/" + postId);
+                    shareLink(ShareLinks.text(postHeading(title, authorName), "p", postId));
                     break;
                 case "إرسال إلى تيليغرام":
                     Telegram.share(this, telegramText(title, text, authorName));
@@ -1285,7 +1413,8 @@ public class MainActivity extends Activity {
                 {"instagram.com", "#B0246B"}, {"facebook.com", "#0B57C4"}, {"t.me", "#12689A"},
                 {"tiktok.com", "#111111"}, {"github.com", "#24292F"}, {"vimeo.com", "#0A6C8F"},
                 {"soundcloud.com", "#B84300"}, {"spotify.com", "#137A3A"}, {"linkedin.com", "#0A66C2"},
-                {"wa.me", "#0F7A55"}, {"twitch.tv", "#6B34C9"}};
+                {"wa.me", "#0F7A55"}, {"twitch.tv", "#6B34C9"},
+                {"discord.gg", "#4752C4"}, {"discord.com", "#4752C4"}};
         for (String[] k : known) {
             if (domain.equals(k[0]) || domain.endsWith("." + k[0])) return android.graphics.Color.parseColor(k[1]);
         }
@@ -1369,6 +1498,10 @@ public class MainActivity extends Activity {
         return (title.isEmpty() ? "" : title + "\n\n") + text + "\n\n— " + author;
     }
 
+    private static String postHeading(String title, String author) {
+        return title.isEmpty() ? "منشور " + author + " في خيط" : "«" + title + "» — " + author;
+    }
+
     private void shareLink(String text) {
         Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
                 .putExtra(Intent.EXTRA_TEXT, text);
@@ -1410,7 +1543,7 @@ public class MainActivity extends Activity {
                 java.util.regex.Pattern.CASE_INSENSITIVE).matcher(shown);
         boolean any = !hidden.isEmpty();
         while (m.find()) {
-            boolean own = m.group().startsWith("khayt://");
+            boolean own = Links.INSIDE.matcher(m.group()).lookingAt();
             String url = own ? m.group() : Links.clean(m.group());
             int from = m.start(), to = from + Links.trimEnd(m.group()).length();
             if (url.isEmpty() || s.getSpans(from, to, ClickableSpan.class).length > 0) continue;
@@ -1432,7 +1565,7 @@ public class MainActivity extends Activity {
 
     /** A link hidden in a word, by its kind. */
     private void openHidden(String url) {
-        if (url.startsWith("khayt://")) {
+        if (Links.INSIDE.matcher(url).matches()) {
             inside = url;
             openInside();
             return;
@@ -1597,6 +1730,18 @@ public class MainActivity extends Activity {
             title.addTextChangedListener(keep);
             text.addTextChangedListener(keep);
             if (shared != null) {
+                if (val(title).isEmpty()) title.setText(sharedTitle);
+                sharedTitle = "";
+                // Addresses arrive with tracking tails; drop them before they are published.
+                java.util.regex.Matcher link = Links.IN_TEXT.matcher(shared);
+                StringBuffer tidy = new StringBuffer();
+                while (link.find()) {
+                    String found = link.group(), clean = Links.clean(found);
+                    link.appendReplacement(tidy, java.util.regex.Matcher.quoteReplacement(
+                            clean.isEmpty() ? found : clean + found.substring(Links.trimEnd(found).length())));
+                }
+                link.appendTail(tidy);
+                shared = tidy.toString();
                 String before = val(text);
                 text.setText(before.isEmpty() ? shared : before + "\n" + shared);
                 shared = null;
@@ -1949,7 +2094,7 @@ public class MainActivity extends Activity {
                 if (owner.equals(uid)) members(id);
                 else people(db.collection("memberships").whereEqualTo("libraryId", id), "userName", "userId");
             });
-            Runnable share = () -> shareLink(str(d, "name") + " في خيط\nkhayt://l/" + id);
+            Runnable share = () -> shareLink(ShareLinks.text("مكتبة «" + str(d, "name") + "» في خيط", "l", id));
             if (!owner.equals(uid)) {
                 joinSection(d, s);
                 body.addView(Ui.grid(this, Ui.button(this, "المنضمون", v -> joined.run()),
@@ -2288,7 +2433,7 @@ public class MainActivity extends Activity {
             LinearLayout phone = Ui.column(this);
             body.addView(phone);
             Phone.show(this, id, me, phone);
-            StringBuilder card = new StringBuilder(str(d, "name") + " في خيط\nkhayt://u/" + id);
+            StringBuilder card = new StringBuilder(ShareLinks.text(str(d, "name") + " في خيط", "u", id));
             for (Map<?, ?> l : linksOf(d)) {
                 String address = String.valueOf(l.get("url"));
                 if (!LinkPreview.domain(address).isEmpty()) card.append("\n").append(address);
@@ -2481,6 +2626,8 @@ public class MainActivity extends Activity {
     private void settings() {
         List<String> items = new ArrayList<>();
         items.add("تغيير الصورة");
+        int unread = Notifier.unread(this, uid);
+        items.add(unread == 0 ? "الإشعارات" : "الإشعارات (" + unread + ")");
         items.add("المحفوظات");
         items.add("قناة تيليغرام");
         items.add("أمان الحساب");
@@ -2488,11 +2635,19 @@ public class MainActivity extends Activity {
         items.add("حجم خط القراءة");
         items.add("قوانين خيط");
         if (admin) items.add("لوحة المسؤول");
+        items.add("تبديل الحساب");
         items.add("تسجيل الخروج");
         new AlertDialog.Builder(this).setItems(items.toArray(new String[0]), (dialog, i) -> {
+            if (items.get(i).startsWith("الإشعارات")) {
+                open(this::notices);
+                return;
+            }
             switch (items.get(i)) {
                 case "قناة تيليغرام":
                     Telegram.setup(this, uid);
+                    break;
+                case "تبديل الحساب":
+                    accounts();
                     break;
                 case "أمان الحساب":
                     Account.security(this);
