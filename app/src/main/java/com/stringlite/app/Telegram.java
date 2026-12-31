@@ -71,7 +71,7 @@ final class Telegram {
                         Ui.toast(a, "الرمز أو معرّف القناة غير صحيح");
                         return;
                     }
-                    send(a, new String[]{t, c}, "تم ربط القناة بتطبيق خيط.", () -> {
+                    send(a, new String[]{t, c}, "تم ربط القناة بتطبيق Goloc.", () -> {
                         try {
                             Files.write(file(a, uid).toPath(), (t + "\n" + c).getBytes(StandardCharsets.UTF_8));
                             Ui.toast(a, "رُبطت القناة " + c);
