@@ -205,7 +205,7 @@ service cloud.firestore {
     match /posts/{id} {
       allow read: if signedIn();
       allow create: if active()
-        && request.resource.data.keys().hasOnly(['authorId','authorName','libraryId','libraryName','title','body','likes','reposts','comments','quoteId','link','linkTitle','linkImage','createdAt','ai'])
+        && request.resource.data.keys().hasOnly(['authorId','authorName','libraryId','libraryName','title','body','likes','reposts','comments','quoteId','link','linkTitle','linkImage','createdAt','ai','frame'])
         && request.resource.data.authorId == me() && request.resource.data.authorName == myName()
         && get(/databases/$(database)/documents/libraries/$(request.resource.data.libraryId)).data.ownerId == me()
         && get(/databases/$(database)/documents/libraries/$(request.resource.data.libraryId)).data.name == request.resource.data.libraryName
@@ -221,6 +221,7 @@ service cloud.firestore {
         && (!('quoteId' in request.resource.data)
             || exists(/databases/$(database)/documents/posts/$(request.resource.data.quoteId)))
         && request.resource.data.get('ai', false) is bool
+        && (!('frame' in request.resource.data) || request.resource.data.frame in [1,2,3,4,5])
         && request.resource.data.createdAt == request.time
         && id.matches('[0-9]{13}_[0-9a-f]{8}')
         && 9999999999999 - int(id.split('_')[0]) > request.time.toMillis() - 3600000
