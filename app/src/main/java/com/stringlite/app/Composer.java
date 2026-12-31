@@ -13,7 +13,7 @@ final class Composer {
     static final class Bar {
         final TextView send;
 
-        Bar(Activity a, LinearLayout into, Runnable link, Runnable publish) {
+        Bar(Activity a, LinearLayout into, Runnable link, Runnable place, Runnable publish) {
             View rule = new View(a);
             rule.setBackgroundColor(0xFFE3E9F3);
             into.addView(rule, new LinearLayout.LayoutParams(-1, Math.max(1, Ui.dp(a, 1))));
@@ -21,6 +21,7 @@ final class Composer {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(Ui.dp(a, 10), Ui.dp(a, 8), Ui.dp(a, 10), Ui.dp(a, 8));
             row.addView(tool(a, "رابط أو فيديو", link));
+            row.addView(tool(a, "⌖ دولة", place));
             row.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1));
             send = centered(a, "نشر", 16, Color.WHITE);
             send.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
@@ -48,6 +49,7 @@ final class Composer {
 
     private static TextView chip(Activity a, String words) {
         TextView t = centered(a, words, 13, 0xFF0D47A1);
+        t.setText(Icons.text(a, words, 0xFF0D47A1));
         t.setBackground(LibraryViews.round(a, 0xFFE6F0FD, 22));
         t.setMinHeight(Ui.dp(a, 44));
         t.setPadding(Ui.dp(a, 12), Ui.dp(a, 4), Ui.dp(a, 12), Ui.dp(a, 4));
