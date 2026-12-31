@@ -88,10 +88,10 @@ final class Frames {
             c.drawRect(0, 0, w, h, paint);
             paint.setStyle(Paint.Style.STROKE);
             if (kind == 0) {
-                line(c, w, h, 1, 12, 0xFFDCE4F0, 1);
+                line(c, w, h, 1, 12, 0xFFEDE4CC, 1);
             } else if (kind == 1) { // a sewn thread
                 paint.setPathEffect(new DashPathEffect(new float[]{9 * d, 5 * d}, 0));
-                line(c, w, h, 4, 12, 0xFF1565C0, 2);
+                line(c, w, h, 4, 12, 0xFF8A6100, 2);
                 paint.setPathEffect(null);
             } else if (kind == 2) { // two gold lines
                 line(c, w, h, 3, 6, 0xFFB8860B, 2.5f);
