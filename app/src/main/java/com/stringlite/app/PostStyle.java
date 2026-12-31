@@ -25,7 +25,7 @@ import android.widget.LinearLayout;
 final class PostStyle {
     static final int MUTED = 0xFF756B58;
     static final int PAGE_PADDING = 14;
-    private static final String POST = "post";
+    static final String POST = "post";
     private static final int TINT = 0xFFFFFBF0, EDGE = 0xFFEDE4CC;
 
     /** Posts one under the other, reaching both edges of the screen. */
