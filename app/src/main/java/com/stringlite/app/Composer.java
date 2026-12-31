@@ -15,7 +15,7 @@ final class Composer {
 
         Bar(Activity a, LinearLayout into, Runnable link, Runnable place, Runnable publish) {
             View rule = new View(a);
-            rule.setBackgroundColor(0xFFE3E9F3);
+            rule.setBackgroundColor(0xFFEDE4CC);
             into.addView(rule, new LinearLayout.LayoutParams(-1, Math.max(1, Ui.dp(a, 1))));
             LinearLayout row = Ui.row(a);
             row.setGravity(Gravity.CENTER_VERTICAL);
@@ -23,9 +23,9 @@ final class Composer {
             row.addView(tool(a, "رابط أو فيديو", link));
             row.addView(tool(a, "⌖ دولة", place));
             row.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1));
-            send = centered(a, "نشر", 16, Color.WHITE);
+            send = centered(a, "نشر", 16, Ui.INK);
             send.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-            send.setBackground(LibraryViews.round(a, Ui.BLUE, 24));
+            send.setBackground(LibraryViews.round(a, Ui.YELLOW, 24));
             send.setMinWidth(Ui.dp(a, 96));
             send.setMinHeight(Ui.dp(a, 48));
             send.setOnClickListener(v -> publish.run());
@@ -48,9 +48,9 @@ final class Composer {
     }
 
     private static TextView chip(Activity a, String words) {
-        TextView t = centered(a, words, 13, 0xFF0D47A1);
-        t.setText(Icons.text(a, words, 0xFF0D47A1));
-        t.setBackground(LibraryViews.round(a, 0xFFE6F0FD, 22));
+        TextView t = centered(a, words, 13, 0xFF6E4D00);
+        t.setText(Icons.text(a, words, 0xFF6E4D00));
+        t.setBackground(LibraryViews.round(a, 0xFFFFF3CC, 22));
         t.setMinHeight(Ui.dp(a, 44));
         t.setPadding(Ui.dp(a, 12), Ui.dp(a, 4), Ui.dp(a, 12), Ui.dp(a, 4));
         return t;
