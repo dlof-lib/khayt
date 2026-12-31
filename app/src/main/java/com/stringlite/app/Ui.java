@@ -14,7 +14,9 @@ import android.widget.Toast;
 
 /** Small helpers that build the views in code. */
 final class Ui {
-    static final int BLUE = Color.rgb(21, 101, 192);
+    static final int YELLOW = Color.rgb(255, 201, 46); // fills
+    static final int INK = Color.rgb(31, 27, 22);      // words on yellow
+    static final int ACCENT = Color.rgb(138, 97, 0);   // words and icons on white
 
     static int dp(android.content.Context a, int v) {
         return Math.round(v * a.getResources().getDisplayMetrics().density);
@@ -37,7 +39,7 @@ final class Ui {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.WHITE);
         bg.setCornerRadius(dp(a, 14));
-        bg.setStroke(dp(a, 1), Color.rgb(220, 228, 240));
+        bg.setStroke(dp(a, 1), Color.rgb(237, 228, 204));
         l.setBackground(bg);
         int p = dp(a, 12);
         l.setPadding(p, p, p, p);
@@ -51,7 +53,7 @@ final class Ui {
         TextView t = new TextView(a);
         t.setText(s);
         t.setTextSize(size);
-        t.setTextColor(Color.rgb(25, 30, 40));
+        t.setTextColor(Color.rgb(31, 27, 22));
         if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setPadding(0, dp(a, 3), 0, dp(a, 3));
         return t;
@@ -78,12 +80,12 @@ final class Ui {
 
     /** The ordinary button: white with a thin border. */
     static Button button(Activity a, String s, View.OnClickListener click) {
-        return styled(a, s, click, Color.WHITE, Color.rgb(13, 71, 161), Color.rgb(200, 213, 232));
+        return styled(a, s, click, Color.WHITE, Color.rgb(110, 77, 0), Color.rgb(232, 220, 188));
     }
 
-    /** The one main action of a screen: solid blue. */
+    /** The one main action of a screen: solid yellow. */
     static Button primary(Activity a, String s, View.OnClickListener click) {
-        return styled(a, s, click, BLUE, Color.WHITE, BLUE);
+        return styled(a, s, click, YELLOW, INK, YELLOW);
     }
 
     /** Deleting and banning: red. */
@@ -98,7 +100,7 @@ final class Ui {
         b.setAllCaps(false);
         b.setTextSize(14);
         long[] last = {0};
-        boolean main = fill == BLUE;
+        boolean main = fill == YELLOW;
         if (click != null) b.setOnClickListener(v -> {
             long now = android.os.SystemClock.elapsedRealtime();
             if (now - last[0] < 600) return;
@@ -154,9 +156,9 @@ final class Ui {
     static Button smallOn(Activity a, String s, View.OnClickListener click) {
         Button b = small(a, s, click);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.rgb(219, 232, 251));
+        bg.setColor(Color.rgb(255, 236, 170));
         bg.setCornerRadius(dp(a, 12));
-        bg.setStroke(dp(a, 2), BLUE);
+        bg.setStroke(dp(a, 2), ACCENT);
         b.setBackground(bg);
         b.setSelected(true);
         return b;
