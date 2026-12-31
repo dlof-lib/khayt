@@ -128,7 +128,7 @@ final class LinkPreview {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(7000);
         c.setReadTimeout(7000);
-        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Android) KhaytPreview/1.0");
+        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Android) GolocPreview/1.0");
         return c;
     }
 
