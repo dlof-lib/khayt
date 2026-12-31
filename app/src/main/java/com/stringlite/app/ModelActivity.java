@@ -113,7 +113,7 @@ public class ModelActivity extends Activity {
             HttpURLConnection c = (HttpURLConnection) url.openConnection();
             c.setConnectTimeout(10000);
             c.setReadTimeout(20000);
-            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Android) KhaytModel/1.0");
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Android) GolocModel/1.0");
             int code = c.getResponseCode();
             String type = String.valueOf(c.getContentType());
             // A web page in place of the file means the link is not a direct one.
