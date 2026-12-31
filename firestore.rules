@@ -111,6 +111,17 @@ service cloud.firestore {
         && str(request.resource.data.name, 40) && request.resource.data.nameAt == request.time
         && (!('nameAt' in resource.data) || request.time > resource.data.nameAt + duration.value(30, 'd'));
       match /blocked/{other} { allow read, write: if signedIn() && me() == uid; }
+      // "Someone named you": one note per sender and post, read only by the one named.
+      match /mentions/{mid} {
+        allow read, delete: if signedIn() && me() == uid;
+        allow create, update: if active() && me() != uid
+          && request.resource.data.keys().hasOnly(['from','fromName','postId','createdAt'])
+          && request.resource.data.from == me() && request.resource.data.fromName == myName()
+          && request.resource.data.createdAt == request.time
+          && mid == me() + '_' + request.resource.data.postId
+          && exists(/databases/$(database)/documents/posts/$(request.resource.data.postId))
+          && !exists(/databases/$(database)/documents/users/$(uid)/blocked/$(me()));
+      }
     }
 
     // Phone numbers are kept apart from the public profile. The owner chooses who reads:
