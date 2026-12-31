@@ -59,7 +59,7 @@ final class Notifier {
 
     /** Hours between looks; 0 means off. */
     static int hours(Context c) {
-        return settings(c).getInt("hours", 1);
+        return settings(c).getInt("hours", 6);
     }
 
     static void setHours(Context c, int hours) {
@@ -361,7 +361,7 @@ final class Notifier {
     private static void dress(FirebaseFirestore db, Notification.Builder b, Event e, int kind)
             throws InterruptedException {
         String[] titles = {"إشارة إليك", "طلب انضمام", "تفاعل جديد", "منشور جديد"};
-        int[] colours = {0xFF1565C0, 0xFF00796B, 0xFFC62828, 0xFF5E35B1};
+        int[] colours = {0xFF8A6100, 0xFF00796B, 0xFFC62828, 0xFF5E35B1};
         b.setContentTitle(titles[kind]).setColor(colours[kind]).setShowWhen(true);
         try {
             if (!e.who.isEmpty()) {
@@ -406,8 +406,8 @@ final class Notifier {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder b = new Notification.Builder(c, channel)
                 .setSmallIcon(R.drawable.ic_stat)
-                .setColor(0xFF1565C0)
-                .setContentTitle("خيط")
+                .setColor(0xFF8A6100)
+                .setContentTitle("Goloc")
                 .setContentIntent(tap)
                 .setGroup(uid)
                 .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
