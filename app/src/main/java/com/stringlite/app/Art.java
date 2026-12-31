@@ -398,7 +398,7 @@ final class Art {
 
     /** The post actions, each drawn with the thread. */
     static final class Action extends View {
-        static final int LIKE = 0, COMMENT = 1, REPOST = 2, SAVE = 3, STICKER = 4;
+        static final int LIKE = 0, COMMENT = 1, REPOST = 2, SAVE = 3, STICKER = 4, SHARE = 5;
         private static final int IDLE = 0xFF5E6E88, LOVE = 0xFFC2334D, AGAIN = 0xFF00796B;
         private final int kind;
         private long count;
@@ -445,8 +445,17 @@ final class Art {
             return count;
         }
 
+        /** 950, 1.2K, 15K, 3.4M: a count that always fits beside its sign. */
+        static String brief(long n) {
+            if (n < 1000) return String.valueOf(n);
+            String unit = n < 1_000_000 ? "K" : "M";
+            long tenths = n / (n < 1_000_000 ? 100 : 100_000);
+            return (tenths < 100 && tenths % 10 != 0 ? tenths / 10 + "." + tenths % 10
+                    : String.valueOf(tenths / 10)) + unit;
+        }
+
         private void describe() {
-            String[] names = {"إعجاب", "تعليقات", "إعادة نشر", "حفظ", "إرسال ملصق"};
+            String[] names = {"إعجاب", "تعليقات", "إعادة نشر", "حفظ", "إرسال ملصق", "مشاركة"};
             setContentDescription(names[kind] + (kind <= REPOST ? " " + count : "") + (on ? "، مفعّل" : ""));
         }
 
@@ -460,7 +469,7 @@ final class Art {
         protected void onDraw(Canvas c) {
             float d = getResources().getDisplayMetrics().density;
             boolean counted = kind <= REPOST;
-            float x = getWidth() / 2f - (counted ? 10 * d : 0), y = getHeight() / 2f;
+            float x = getWidth() / 2f - (counted && count > 0 ? 10 * d : 0), y = getHeight() / 2f;
             int color = !on ? IDLE : kind == LIKE ? LOVE : kind == SAVE ? Ui.BLUE : AGAIN;
             Paint line = thread(color, 2 * d, 0);
             Path p = new Path();
@@ -482,6 +491,15 @@ final class Art {
                 p.moveTo(x - 4 * d, y + 11 * d);
                 p.lineTo(x - 9 * d, y + 6 * d);
                 p.lineTo(x - 3 * d, y + 4 * d);
+            } else if (kind == SHARE) {
+                // A paper plane, folded along the thread.
+                p.moveTo(x - 11 * d, y - d);
+                p.lineTo(x + 11 * d, y - 10 * d);
+                p.lineTo(x + 3 * d, y + 11 * d);
+                p.lineTo(x - d, y + 2 * d);
+                p.close();
+                p.moveTo(x - d, y + 2 * d);
+                p.lineTo(x + 11 * d, y - 10 * d);
             } else if (kind == SAVE) {
                 // A bookmark.
                 p.moveTo(x - 7 * d, y - 11 * d);
@@ -559,11 +577,11 @@ final class Art {
                 c.drawPath(seam, stitch);
             }
 
-            if (counted) {
+            if (counted && count > 0) {
                 Paint t = fill(color);
                 t.setTextSize(14 * d);
                 t.setTypeface(Typeface.DEFAULT_BOLD);
-                c.drawText(String.valueOf(count), x + 18 * d, y + 5 * d, t);
+                c.drawText(brief(count), x + 17 * d, y + 5 * d, t);
             }
         }
     }
