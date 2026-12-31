@@ -26,7 +26,7 @@ import java.util.function.UnaryOperator;
 
 /** The writer's tools under the text box on the compose screen. */
 final class ComposeTools {
-    static View bar(Activity a, EditText title, EditText text) {
+    static View bar(Activity a, EditText title, EditText text, int[] frame) {
         LinearLayout box = Ui.column(a);
         TextView count = Ui.text(a, TextTidy.count(text.getText().toString()), 12, false);
         ArrayDeque<String> history = new ArrayDeque<>();
@@ -43,11 +43,34 @@ final class ComposeTools {
         });
         count.setTextColor(Color.GRAY);
         box.addView(count);
+        // A word goal of the writer's choosing, with a line that fills toward it.
+        SharedPreferences kept = a.getSharedPreferences("writing", Activity.MODE_PRIVATE);
+        android.widget.ProgressBar goal = new android.widget.ProgressBar(a, null,
+                android.R.attr.progressBarStyleHorizontal);
+        box.addView(goal);
+        Runnable measure = () -> {
+            int target = kept.getInt("goal", 0);
+            goal.setVisibility(target > 0 ? View.VISIBLE : View.GONE);
+            if (target == 0) return;
+            goal.setMax(target);
+            goal.setProgress(TextTidy.words(text.getText().toString()));
+            goal.setContentDescription("هدف الكلمات " + target);
+        };
+        measure.run();
+        text.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int i, int n, int m) { }
+
+            public void onTextChanged(CharSequence s, int i, int n, int m) { }
+
+            public void afterTextChanged(Editable e) {
+                measure.run();
+            }
+        });
 
         LinearLayout tools = Ui.column(a);
         tools.setVisibility(View.GONE);
         LinearLayout top = Ui.row(a);
-        top.addView(Ui.small(a, "👁 معاينة", v -> preview(a, title, text)));
+        top.addView(Ui.small(a, "👁 معاينة", v -> preview(a, title, text, frame[0])));
         top.addView(Ui.small(a, "↶ تراجع", v -> {
             if (history.isEmpty()) Ui.toast(a, "لا يوجد ما يُتراجع عنه");
             else text.setText(history.pop());
@@ -60,18 +83,26 @@ final class ComposeTools {
         }));
         box.addView(top);
 
-        LinearLayout tabs = Ui.row(a), panel = Ui.column(a);
-        String[] names = {"إدراج", "تنسيق", "روابط", "رموز", "أدوات"};
-        for (int i = 0; i < names.length; i++) {
-            final int n = i;
-            tabs.addView(Ui.small(a, names[i], v -> {
-                for (int k = 0; k < tabs.getChildCount(); k++) {
-                    ((Button) tabs.getChildAt(k)).setText(Icons.text(a, (k == n ? "● " : "") + names[k], Ui.BLUE));
+        LinearLayout tabs = Ui.column(a), panel = Ui.column(a);
+        String[] names = {"مقال", "إدراج", "تنسيق", "روابط", "رموز", "أدوات", "شعر"};
+        int[] order = {0, 6, 1, 2, 3, 4, 5}; // the two kinds of writing first
+        Button[] keys = new Button[names.length];
+        LinearLayout line = null;
+        for (int i = 0; i < order.length; i++) {
+            final int n = order[i];
+            if (i % 4 == 0) {
+                line = Ui.row(a);
+                tabs.addView(line);
+            }
+            keys[n] = Ui.small(a, names[n], v -> {
+                for (int k = 0; k < keys.length; k++) {
+                    keys[k].setText(Icons.text(a, (k == n ? "● " : "") + names[k], Ui.BLUE));
                 }
                 section(a, n, panel, title, text, history);
-            }));
+            });
+            line.addView(keys[n]);
         }
-        ((Button) tabs.getChildAt(0)).setText(Icons.text(a, "● " + names[0], Ui.BLUE));
+        keys[0].setText(Icons.text(a, "● " + names[0], Ui.BLUE));
         tools.addView(tabs);
         tools.addView(panel);
         tools.addView(Ui.button(a, "مسح النص", v -> change(text, history, s -> "")));
@@ -90,27 +121,54 @@ final class ComposeTools {
             acts.add(r);
         };
         if (which == 0) {
+            add.accept("◆ عنوان", () -> mark(text, history, "◆ "));
+            add.accept("◇ عنوان فرعي", () -> mark(text, history, "◇ "));
+            add.accept("❝ اقتباس", () -> mark(text, history, "❝ "));
+            add.accept("• نقاط", () -> change(text, history, s -> TextTidy.lines(s, "• ")));
+            add.accept("✦ فاصل", () -> put(text, history, "\n\n✦ ✦ ✦\n\n", ""));
+            add.accept("المحتويات", () -> outline(a, text));
+            add.accept("قالب رأي", () -> put(text, history,
+                    "◆ الفكرة\n\n\n◆ الحجة\n\n\n◆ الرأي المخالف\n\n\n◆ الخلاصة\n", ""));
+            add.accept("قالب شرح", () -> put(text, history,
+                    "◆ ما ستتعلمه\n\n\n◆ الخطوات\n◇ الأولى\n\n◇ الثانية\n\n◆ أخطاء شائعة\n", ""));
+            add.accept("قالب مراجعة", () -> put(text, history,
+                    "◆ عن الكتاب\n\n\n❝ أجمل ما فيه\n\n◆ ما أعجبني\n\n\n◆ ما لم يعجبني\n\n\n◆ لمن أنصح به\n", ""));
+            add.accept("فحص المقال", () -> message(a, "فحص المقال", check(title, text)));
+        } else if (which == 6) {
+            add.accept("＋ بيت", () -> verseDialog(a, text, history));
+            add.accept("فاصل الشطرين", () -> put(text, history, Poem.BREAK, ""));
+            add.accept("قالب قصيدة", () -> put(text, history,
+                    "❝ مناسبة القصيدة\n\nالصدر ** العجز\nالصدر ** العجز\n\n✦ ✦ ✦\n", ""));
+            add.accept("فحص القافية", () -> message(a, "القافية", Poem.rhyme(Inline.plain(text.getText().toString()))));
+            add.accept("توازن الأشطر", () -> message(a, "الأشطر", Poem.balance(Inline.plain(text.getText().toString()))));
+            add.accept("إزالة التشكيل", () -> change(text, history, TextTidy::plain));
+            // The vowel marks are tiny alone, so each button also says its name.
+            String[][] vowels = {{"\u064E", "فتحة"}, {"\u064F", "ضمة"}, {"\u0650", "كسرة"}, {"\u0652", "سكون"},
+                    {"\u0651", "شدة"}, {"\u064B", "تنوين فتح"}, {"\u064C", "تنوين ضم"},
+                    {"\u064D", "تنوين كسر"}, {"\u0640", "تطويل"}};
+            for (String[] v : vowels) add.accept("ـ" + v[0] + "  " + v[1], () -> put(text, history, v[0], ""));
+        } else if (which == 1) {
             String[][] marks = {{"« »", "«", "»"}, {"“ ”", "“", "”"}, {"( )", "(", ")"}, {"﴿ ﴾", "﴿", "﴾"},
-                    {"✦ فاصل", "\n\n✦ ✦ ✦\n\n", ""}, {"◆ عنوان فرعي", "\n\n◆ ", ""}};
+                    {"✦ فاصل", "\n\n✦ ✦ ✦\n\n", ""}};
             for (String[] m : marks) add.accept(m[0], () -> put(text, history, m[1], m[2]));
             add.accept("• قائمة", () -> change(text, history, s -> TextTidy.lines(s, "• ")));
             add.accept("1. ترقيم", () -> change(text, history, s -> TextTidy.lines(s, "#")));
             add.accept("❝ اقتباس", () -> change(text, history, s -> TextTidy.lines(s, "❝ ")));
-        } else if (which == 1) {
+        } else if (which == 2) {
             add.accept("✨ ترتيب", () -> change(text, history, TextTidy::tidy));
             add.accept("إزالة التشكيل", () -> change(text, history, TextTidy::plain));
             add.accept("إزالة التطويل", () -> change(text, history, s -> s.replace("ـ", "")));
             add.accept("أرقام ١٢٣", () -> change(text, history, s -> TextTidy.digits(s, true)));
             add.accept("أرقام 123", () -> change(text, history, s -> TextTidy.digits(s, false)));
             add.accept("تباعد الأسطر", () -> change(text, history, s -> s.replaceAll("\n+", "\n\n")));
-        } else if (which == 2) {
+        } else if (which == 3) {
             for (int i = 0; i < LinkKinds.NAMES.length; i++) {
                 final int kind = i;
                 add.accept(LinkKinds.NAMES[i], () -> linkDialog(a, text, history, kind));
             }
             add.accept("إزالة الروابط المخفية", () -> change(text, history, Inline::strip));
             add.accept("لصق", () -> put(text, history, clipboard(a), ""));
-        } else if (which == 3) {
+        } else if (which == 4) {
             for (String m : new String[]{"✿", "❀", "★", "♡", "☾", "✧", "⁂", "ﷺ", "…", "—", "❦", "✤"}) {
                 add.accept(m, () -> put(text, history, m, ""));
             }
@@ -127,6 +185,25 @@ final class ComposeTools {
                 Ui.toast(a, "نُسخ النص");
             });
             add.accept("حفظ مسودة", () -> saveDraft(a, title, text));
+            add.accept("فكرة اليوم", () -> idea(a, title, 0));
+            add.accept("وسوم", () -> new AlertDialog.Builder(a).setTitle("أضف وسماً")
+                    .setItems(Muse.TAGS, (d, i) -> {
+                        String s = text.getText().toString();
+                        remember(text, history);
+                        text.append((s.isEmpty() || s.endsWith(" ") || s.endsWith("\n") ? "" : " ") + Muse.TAGS[i] + " ");
+                        text.setSelection(text.length());
+                    }).show());
+            add.accept("هدف الكلمات", () -> {
+                String[] choices = {"بلا هدف", "100", "300", "500", "1000"};
+                new AlertDialog.Builder(a).setTitle("هدف الكلمات").setItems(choices, (d, i) -> {
+                    a.getSharedPreferences("writing", Activity.MODE_PRIVATE).edit()
+                            .putInt("goal", i == 0 ? 0 : Integer.parseInt(choices[i])).apply();
+                    // Writing the same words back wakes the watcher that draws the line.
+                    int at = Math.max(0, text.getSelectionStart());
+                    text.getText().replace(0, text.length(), text.getText().toString());
+                    text.setSelection(Math.min(at, text.length()));
+                }).show();
+            });
             add.accept("مسوداتي", () -> drafts(a, title, text, history));
             add.accept("قالب مقال", () -> put(text, history, "المقدمة\n\n◆ الفكرة\n\n◆ الخلاصة\n", ""));
             add.accept("قالب قصة", () -> put(text, history, "◆ البداية\n\n◆ العقدة\n\n◆ النهاية\n", ""));
@@ -140,6 +217,55 @@ final class ComposeTools {
             Runnable act = acts.get(i);
             row.addView(Ui.small(a, labels.get(i), v -> act.run()));
         }
+    }
+
+    /** Puts the mark at the start of the cursor's line, in place of any mark already there. */
+    private static void mark(EditText text, ArrayDeque<String> history, String mark) {
+        String s = text.getText().toString();
+        int cursor = Math.max(0, text.getSelectionStart());
+        int from = s.lastIndexOf('\n', cursor - 1) + 1;
+        if (cursor == 0) from = 0;
+        boolean marked = s.startsWith("◆ ", from) || s.startsWith("◇ ", from) || s.startsWith("❝ ", from);
+        remember(text, history);
+        text.getText().replace(from, marked ? from + 2 : from, mark);
+    }
+
+    private static void outline(Activity a, EditText text) {
+        List<Integer> at = Article.headings(text.getText());
+        if (at.isEmpty()) {
+            Ui.toast(a, "لا توجد عناوين بعد. أضف «◆ عنوان»");
+            return;
+        }
+        String[] names = new String[at.size()];
+        for (int i = 0; i < names.length; i++) names[i] = Article.title(text.getText(), at.get(i));
+        new AlertDialog.Builder(a).setTitle("اذهب إلى").setItems(names, (d, i) -> {
+            text.requestFocus();
+            text.setSelection(Math.min(at.get(i), text.length()));
+        }).show();
+    }
+
+    /** Advice before publishing; nothing is changed. */
+    private static String check(EditText title, EditText text) {
+        String body = text.getText().toString();
+        List<String> notes = new ArrayList<>();
+        if (title.getText().toString().trim().isEmpty()) notes.add("• المقال بلا عنوان.");
+        if (TextTidy.words(body) > 300 && Article.headings(body).isEmpty()) {
+            notes.add("• نص طويل بلا عناوين. العناوين تسهّل القراءة.");
+        }
+        int long_ = 0;
+        for (String p : body.split("\n")) if (TextTidy.words(p) > 120) long_++;
+        if (long_ > 0) notes.add("• فقرات طويلة: " + long_ + ". جرّب تقسيمها.");
+        return notes.isEmpty() ? "لا ملاحظات. المقال جاهز." : String.join("\n", notes);
+    }
+
+    private static void idea(Activity a, EditText title, int further) {
+        String prompt = Muse.prompt(further);
+        new AlertDialog.Builder(a).setTitle("فكرة للكتابة").setMessage(prompt)
+                .setPositiveButton("اكتب عنها", (d, w) -> {
+                    if (title.getText().toString().trim().isEmpty()) title.setText(prompt);
+                })
+                .setNeutralButton("فكرة أخرى", (d, w) -> idea(a, title, further + 1))
+                .setNegativeButton("إغلاق", null).show();
     }
 
     private static String clipboard(Activity a) {
@@ -174,6 +300,20 @@ final class ComposeTools {
             } else {
                 put(text, history, mark, "");
             }
+        });
+    }
+
+    private static void verseDialog(Activity a, EditText text, ArrayDeque<String> history) {
+        EditText first = Ui.input(a, "الصدر", false), second = Ui.input(a, "العجز", false);
+        ask(a, "بيت جديد", first, second, () -> {
+            String one = first.getText().toString().trim(), two = second.getText().toString().trim();
+            if (one.isEmpty() || two.isEmpty()) {
+                Ui.toast(a, "اكتب الشطرين");
+                return;
+            }
+            int at = Math.max(0, text.getSelectionStart());
+            boolean fresh = at == 0 || text.getText().charAt(at - 1) == '\n';
+            put(text, history, (fresh ? "" : "\n") + one + Poem.BREAK + two + "\n", "");
         });
     }
 
@@ -246,15 +386,18 @@ final class ComposeTools {
         text.setSelection(Math.min(cursor, text.length()));
     }
 
-    private static void preview(Activity a, EditText title, EditText text) {
+    private static void preview(Activity a, EditText title, EditText text, int frame) {
         LinearLayout page = Ui.column(a);
         page.setPadding(Ui.dp(a, 20), Ui.dp(a, 8), Ui.dp(a, 20), Ui.dp(a, 8));
         String head = title.getText().toString().trim(), body = text.getText().toString();
         if (!head.isEmpty()) page.addView(Ui.text(a, head, 18, true));
         TextView shown = Ui.text(a, "لم تكتب شيئاً بعد", 16, false);
-        if (!body.isEmpty()) shown.setText(underlined(body));
+        if (!body.isEmpty()) {
+            shown.setText(Article.shape(underlined(body)));
+        }
         page.addView(shown);
         ScrollView scroll = new ScrollView(a);
+        if (frame > 0) Frames.apply(page, frame);
         scroll.addView(page);
         new AlertDialog.Builder(a).setTitle("معاينة المنشور").setView(scroll)
                 .setPositiveButton("متابعة الكتابة", null).show();
