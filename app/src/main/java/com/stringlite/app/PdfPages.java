@@ -17,7 +17,7 @@ import android.text.style.StyleSpan;
 import java.io.IOException;
 import java.io.OutputStream;
 
-/** Saves an article or a poem as A4 pages in Download/Khayt. */
+/** Saves an article or a poem as A4 pages in Download/Goloc. */
 final class PdfPages {
     private static final int WIDTH = 595, HEIGHT = 842, EDGE = 56;
 
@@ -54,7 +54,7 @@ final class PdfPages {
         ContentValues v = new ContentValues();
         v.put(MediaStore.Downloads.DISPLAY_NAME, "khayt_" + System.currentTimeMillis() + ".pdf");
         v.put(MediaStore.Downloads.MIME_TYPE, "application/pdf");
-        v.put(MediaStore.Downloads.RELATIVE_PATH, "Download/Khayt");
+        v.put(MediaStore.Downloads.RELATIVE_PATH, "Download/Goloc");
         Uri uri = a.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
         try {
             if (uri == null) throw new IOException("no file");
@@ -62,7 +62,7 @@ final class PdfPages {
                 if (out == null) throw new IOException("no stream");
                 pdf.writeTo(out);
             }
-            Ui.toast(a, "حُفظ ملف PDF في Download/Khayt");
+            Ui.toast(a, "حُفظ ملف PDF في Download/Goloc");
         } catch (IOException e) {
             if (uri != null) a.getContentResolver().delete(uri, null, null);
             Ui.toast(a, "تعذر الحفظ");
