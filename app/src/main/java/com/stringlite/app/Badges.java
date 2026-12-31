@@ -66,6 +66,21 @@ final class Badges {
         return n == null || n < 0 || n >= size ? 0 : n.intValue();
     }
 
+    /** Hands over a small seal if the key is verified, for a place beside a name. */
+    static void small(android.content.Context c, String key,
+                      java.util.function.Consumer<android.graphics.drawable.Drawable> show) {
+        Task<DocumentSnapshot> task = known.get(key);
+        if (task == null || (task.isComplete() && !task.isSuccessful())) {
+            task = doc("verified", key).get();
+            known.put(key, task);
+        }
+        task.addOnSuccessListener(d -> {
+            if (d.exists()) show.accept(new Seal(COLORS[pick(d, "color", COLORS.length)],
+                    pick(d, "symbol", SYMBOLS.length), key.startsWith("l_"),
+                    Math.round(16 * c.getResources().getDisplayMetrics().density)));
+        });
+    }
+
     /** Puts the seal on the picture of a verified account. */
     static void mark(Face face, String id) {
         String key = "u_" + id;
