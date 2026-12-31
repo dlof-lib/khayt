@@ -69,13 +69,13 @@ final class Article {
             if (line.startsWith("◆ ") || line.startsWith("◇ ")) {
                 span(s, new StyleSpan(Typeface.BOLD), at, end);
                 span(s, new RelativeSizeSpan(line.charAt(0) == '◆' ? 1.3f : 1.12f), at, end);
-                span(s, new ForegroundColorSpan(Ui.BLUE), at, at + 1);
+                span(s, new ForegroundColorSpan(Ui.ACCENT), at, at + 1);
             } else if (line.startsWith("❝ ")) {
-                span(s, new QuoteSpan(Ui.BLUE), at, end);
-                span(s, new ForegroundColorSpan(0xFF6B7A94), at, end);
+                span(s, new QuoteSpan(Ui.ACCENT), at, end);
+                span(s, new ForegroundColorSpan(0xFF7D735F), at, end);
             } else if (line.trim().equals("✦ ✦ ✦")) {
                 span(s, new AlignmentSpan.Standard(Layout.Alignment.ALIGN_CENTER), at, end);
-                span(s, new ForegroundColorSpan(0xFF9AA8BF), at, end);
+                span(s, new ForegroundColorSpan(0xFFB0A790), at, end);
             }
             at = end + 1;
         }
@@ -114,8 +114,8 @@ final class Article {
     }
 
     private static final int[] PAPER = {0xFFFFFFFF, 0xFFFAF1DC, 0xFF121722};
-    private static final int[] INK = {0xFF1B2130, 0xFF3A2F1D, 0xFFE4E8F1};
-    private static final int[] LINK = {0xFF1565C0, 0xFF1565C0, 0xFF8AB8FF};
+    private static final int[] INK = {0xFF1B2130, 0xFF3A2F1D, 0xFFEDE4CC};
+    private static final int[] LINK = {0xFF8A6100, 0xFF8A6100, 0xFFFFD45C};
 
     /** The reading page: the whole article alone, with its contents, letter size and paper colour. */
     static Dialog read(Activity a, String head, String by, TextView words) {
@@ -128,7 +128,7 @@ final class Article {
         LinearLayout top = Ui.row(a);
         ProgressBar progress = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(1000);
-        progress.setProgressTintList(ColorStateList.valueOf(Ui.BLUE));
+        progress.setProgressTintList(ColorStateList.valueOf(Ui.ACCENT));
         ScrollView scroll = new ScrollView(a);
         LinearLayout page = Ui.column(a);
         page.setPadding(Ui.dp(a, 22), Ui.dp(a, 16), Ui.dp(a, 22), Ui.dp(a, 48));
@@ -146,7 +146,7 @@ final class Article {
         Runnable dress = () -> {
             all.setBackgroundColor(PAPER[paper[0]]);
             title.setTextColor(INK[paper[0]]);
-            sign.setTextColor(paper[0] == 2 ? 0xFF97A2B8 : PostStyle.MUTED);
+            sign.setTextColor(paper[0] == 2 ? 0xFFA59C88 : PostStyle.MUTED);
             words.setTextColor(INK[paper[0]]);
             words.setLinkTextColor(LINK[paper[0]]);
             words.setTextSize(size[0]);
