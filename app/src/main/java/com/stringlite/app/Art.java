@@ -18,8 +18,8 @@ import android.widget.LinearLayout;
 
 /** The visual identity of Khayt: everything is wound, hung or tied with a thread. */
 final class Art {
-    private static final int[] CLOTH = {0xFF0D47A1, 0xFF00695C, 0xFF6A1B4D, 0xFF4E342E, 0xFF283593, 0xFF37474F};
-    static final int GOLD = 0xFFE8C36A;
+    private static final int[] CLOTH = {0xFF6E4D00, 0xFF00695C, 0xFF6A1B4D, 0xFF4E342E, 0xFF283593, 0xFF37474F};
+    static final int GOLD = 0xFFE0A800;
 
     private static Paint fill(int color) {
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -116,7 +116,7 @@ final class Art {
         protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight(), d = getResources().getDisplayMetrics().density;
             float x = right ? w - 52 * d : 52 * d, y = h / 2;
-            Paint line = thread(0xFF7FA6DA, 2.5f * d, 0);
+            Paint line = thread(0xFFE0B23A, 2.5f * d, 0);
             Path p = new Path();
             if (!first) {
                 p.moveTo(w / 2, 0);
@@ -136,11 +136,11 @@ final class Art {
             float tx = right ? x - 54 * d : x + 54 * d, room = w - 118 * d;
             t.setTypeface(face);
             t.setTextSize(23 * d);
-            t.setColor(0xFF12233F);
+            t.setColor(0xFF1F1B16);
             line(c, name, t, tx, y - 2 * d, room);
             t.setTypeface(Typeface.DEFAULT);
             t.setTextSize(12.5f * d);
-            t.setColor(0xFF5E6E88);
+            t.setColor(0xFF756B58);
             line(c, owner + " · " + count, t, tx, y + 20 * d, room);
         }
 
@@ -182,13 +182,13 @@ final class Art {
             Path p = new Path();
             p.moveTo(0, 30 * d);
             p.cubicTo(w * 0.25f, 110 * d, w * 0.75f, 10 * d, w, 100 * d);
-            c.drawPath(p, thread(0xFF7FA6DA, 2.5f * d, 0));
+            c.drawPath(p, thread(0xFFE0B23A, 2.5f * d, 0));
             picture(c, w / 2, 68 * d, 56 * d, color, image);
             TextPaint t = new TextPaint(Paint.ANTI_ALIAS_FLAG);
             t.setTextAlign(Paint.Align.CENTER);
             t.setTypeface(face);
             t.setTextSize(30 * d);
-            t.setColor(0xFF12233F);
+            t.setColor(0xFF1F1B16);
             c.drawText(TextUtils.ellipsize(name, t, w - 24 * d, TextUtils.TruncateAt.END).toString(),
                     w / 2, 172 * d, t);
             t.setTypeface(Typeface.DEFAULT_BOLD);
@@ -354,18 +354,18 @@ final class Art {
                 p.quadTo(cell * i + cell / 4, y + 14 * d, cell * i + cell / 2, y);
                 p.quadTo(cell * i + cell * 3 / 4, y - 14 * d, cell * (i + 1), y);
             }
-            c.drawPath(p, thread(Ui.BLUE, 2 * d, 0));
+            c.drawPath(p, thread(Ui.ACCENT, 2 * d, 0));
             Paint t = fill(Color.WHITE);
             t.setTextAlign(Paint.Align.CENTER);
             t.setTypeface(Typeface.DEFAULT_BOLD);
             for (int i = 0; i < labels.length; i++) {
                 float x = w - cell * i - cell / 2; // first knot on the right
-                c.drawCircle(x, y, 23 * d, fill(Ui.BLUE));
+                c.drawCircle(x, y, 23 * d, fill(Ui.YELLOW));
                 c.drawCircle(x, y, 27 * d, thread(GOLD, 2 * d, 5 * d));
-                t.setColor(Color.WHITE);
+                t.setColor(Ui.INK);
                 t.setTextSize(16 * d);
                 c.drawText(values[i], x, y + 6 * d, t);
-                t.setColor(0xFF1A2A44);
+                t.setColor(0xFF1F1B16);
                 t.setTextSize(13 * d);
                 c.drawText(labels[i], x, y + 49 * d, t);
             }
@@ -387,10 +387,10 @@ final class Art {
         protected void onDraw(Canvas c) {
             float d = getResources().getDisplayMetrics().density, x = getWidth() - 11 * d;
             if (getChildCount() == 0) return;
-            c.drawLine(x, 0, x, getHeight(), thread(Ui.BLUE, 2 * d, 6 * d));
+            c.drawLine(x, 0, x, getHeight(), thread(Ui.ACCENT, 2 * d, 6 * d));
             for (int i = 0; i < getChildCount(); i++) {
                 float y = getChildAt(i).getTop() + 26 * d;
-                c.drawCircle(x, y, 7 * d, fill(Ui.BLUE));
+                c.drawCircle(x, y, 7 * d, fill(Ui.ACCENT));
                 c.drawCircle(x, y, 10 * d, thread(GOLD, 1.5f * d, 0));
             }
         }
@@ -399,7 +399,7 @@ final class Art {
     /** The post actions, each drawn with the thread. */
     static final class Action extends View {
         static final int LIKE = 0, COMMENT = 1, REPOST = 2, SAVE = 3, STICKER = 4, SHARE = 5;
-        private static final int IDLE = 0xFF5E6E88, LOVE = 0xFFC2334D, AGAIN = 0xFF00796B;
+        private static final int IDLE = 0xFF756B58, LOVE = 0xFFC2334D, AGAIN = 0xFF00796B;
         private final int kind;
         private long count;
         private boolean on;
@@ -470,7 +470,7 @@ final class Art {
             float d = getResources().getDisplayMetrics().density;
             boolean counted = kind <= REPOST;
             float x = getWidth() / 2f - (counted && count > 0 ? 10 * d : 0), y = getHeight() / 2f;
-            int color = !on ? IDLE : kind == LIKE ? LOVE : kind == SAVE ? Ui.BLUE : AGAIN;
+            int color = !on ? IDLE : kind == LIKE ? LOVE : kind == SAVE ? Ui.ACCENT : AGAIN;
             Paint line = thread(color, 2 * d, 0);
             Path p = new Path();
             if (kind == LIKE) {
