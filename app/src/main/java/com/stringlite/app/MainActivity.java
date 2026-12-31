@@ -174,7 +174,8 @@ public class MainActivity extends Activity {
         body.setClipToPadding(false); // posts reach both edges of the screen
         body.setClipChildren(false);
         scroll.addView(body);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(new PullRefresh(this, scroll, this::canRefresh, this::refresh),
+                new LinearLayout.LayoutParams(-1, 0, 1));
         composer = Ui.column(this);
         composer.setBackgroundColor(Color.WHITE);
         composer.setVisibility(View.GONE);
@@ -278,6 +279,26 @@ public class MainActivity extends Activity {
         if (current != null) current.run();
     }
 
+    /** Not before sign-in, and never where loading again would lose typed words. */
+    private boolean canRefresh() {
+        return current != null && nav.getVisibility() == View.VISIBLE
+                && !heading.getText().toString().equals("منشور جديد")
+                && !typed(body) && !typed(composer);
+    }
+
+    private static boolean typed(View v) {
+        if (v instanceof android.widget.EditText) {
+            return ((android.widget.EditText) v).length() > 0;
+        }
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) v;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                if (typed(group.getChildAt(i))) return true;
+            }
+        }
+        return false;
+    }
+
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
@@ -364,12 +385,26 @@ public class MainActivity extends Activity {
     }
 
     private <T> Task<T> loading(Task<T> task, LinearLayout into) {
-        View yarn = new Chrome.Loader(this);
+        return waiting(task, into, new Chrome.Loader(this));
+    }
+
+    /** Like loading, with the outline of the coming content in place of the owl. */
+    private <T> Task<T> loading(Task<T> task, LinearLayout into, int shape) {
+        // Under content that is already there, one outline is enough.
+        int count = into.getChildCount() > 0 ? 1 : shape == Skeleton.ROWS ? 6 : shape == Skeleton.HEADER || shape == Skeleton.THREAD ? 1
+                : shape == Skeleton.COMMENTS ? 4 : 3;
+        Skeleton outline = new Skeleton(this, shape, count);
+        outline.setTag(PostStyle.POST); // edge to edge, as a post is
+        if (shape == Skeleton.THREAD) PostStyle.edge(this, outline); // as the post under it will be
+        return waiting(task, into, outline);
+    }
+
+    private <T> Task<T> waiting(Task<T> task, LinearLayout into, View yarn) {
         into.addView(yarn);
         TextView slow = Ui.text(this, "الاتصال بطيء، ما زلنا نحاول…", 14, false);
         slow.setGravity(Gravity.CENTER);
         Runnable warn = () -> {
-            if (!task.isComplete()) into.addView(slow);
+            if (!task.isComplete()) into.addView(slow, into.indexOfChild(yarn));
         };
         into.postDelayed(warn, 8000);
         task.addOnCompleteListener(t -> {
@@ -850,7 +885,7 @@ public class MainActivity extends Activity {
         }
         Task<List<DocumentSnapshot>> follows = Pager.all(db.collection("follows").whereEqualTo("userId", uid));
         Task<List<DocumentSnapshot>> joined = Pager.all(db.collection("memberships").whereEqualTo("userId", uid));
-        loading(Tasks.whenAll(follows, joined), list).addOnSuccessListener(x -> {
+        loading(Tasks.whenAll(follows, joined), list, Skeleton.POSTS).addOnSuccessListener(x -> {
             if (s != screen) return;
             List<String> people = new ArrayList<>(), libs = new ArrayList<>();
             for (DocumentSnapshot d : follows.getResult()) people.add(str(d, "targetId"));
@@ -864,7 +899,9 @@ public class MainActivity extends Activity {
     private void paged(Query q, DocumentSnapshot after, int size, LinearLayout into, int s,
                        Consumer<List<DocumentSnapshot>> add, String empty) {
         Query step = after == null ? q.limit(size) : q.startAfter(after).limit(size);
-        loading(step.get(), into).addOnSuccessListener(snap -> {
+        // A list may name its own outline in its tag; people and libraries are rows.
+        int shape = into.getTag() instanceof Integer ? (Integer) into.getTag() : Skeleton.ROWS;
+        loading(step.get(), into, shape).addOnSuccessListener(snap -> {
             if (s != screen) return;
             List<DocumentSnapshot> got = snap.getDocuments();
             if (after == null && got.isEmpty() && empty != null) into.addView(Ui.text(this, empty, 15, false));
@@ -903,7 +940,7 @@ public class MainActivity extends Activity {
                           int s, int shown, int scanned) {
         Query q = db.collection("posts").orderBy(FieldPath.documentId());
         if (after != null) q = q.startAfter(after);
-        loading(q.limit(50).get(), list).addOnSuccessListener(snap -> {
+        loading(q.limit(50).get(), list, Skeleton.POSTS).addOnSuccessListener(snap -> {
             if (s != screen) return;
             int found = shown;
             for (DocumentSnapshot d : snap) {
@@ -946,7 +983,7 @@ public class MainActivity extends Activity {
             if (after != null) q = q.startAfter(after);
             tasks.add(q.limit(PAGE).get());
         }
-        loading(Tasks.whenAll(tasks), list).addOnSuccessListener(x -> {
+        loading(Tasks.whenAll(tasks), list, Skeleton.POSTS).addOnSuccessListener(x -> {
             if (s != screen) return;
             TreeMap<String, DocumentSnapshot> all = new TreeMap<>();
             boolean full = false;
@@ -1195,7 +1232,7 @@ public class MainActivity extends Activity {
             draw.accept(find.libraries);
             return;
         }
-        loading(db.collection("libraries").orderBy("members", Query.Direction.DESCENDING).limit(200).get(), into)
+        loading(db.collection("libraries").orderBy("members", Query.Direction.DESCENDING).limit(200).get(), into, Skeleton.ROWS)
                 .addOnSuccessListener(q -> {
                     if (s != screen || into.getParent() == null) return;
                     find.libraries = new ArrayList<>(q.getDocuments());
@@ -1216,7 +1253,7 @@ public class MainActivity extends Activity {
                            int s, int found, int read) {
         Query q = db.collection("posts").orderBy(FieldPath.documentId());
         if (after != null) q = q.startAfter(after);
-        loading(q.limit(100).get(), foot).addOnSuccessListener(snap -> {
+        loading(q.limit(100).get(), foot, Skeleton.POSTS).addOnSuccessListener(snap -> {
             if (s != screen || foot.getWindowToken() == null) return;
             int hits = found;
             for (DocumentSnapshot d : snap) {
@@ -1260,7 +1297,7 @@ public class MainActivity extends Activity {
 
     private void page(Query q, DocumentSnapshot after, LinearLayout list, int s) {
         Query step = after == null ? q.limit(PAGE) : q.startAfter(after).limit(PAGE);
-        loading(step.get(), list).addOnSuccessListener(snap -> {
+        loading(step.get(), list, Skeleton.POSTS).addOnSuccessListener(snap -> {
             if (s != screen) return;
             for (DocumentSnapshot d : snap) {
                 if (!blocked.contains(str(d, "authorId"))) list.addView(postCard(d));
@@ -2536,7 +2573,7 @@ public class MainActivity extends Activity {
         int s = clear();
         heading.setText("التعليقات");
         DocumentReference post = db.collection("posts").document(postId);
-        loading(post.get(), body).addOnSuccessListener(p -> {
+        loading(post.get(), body, Skeleton.THREAD).addOnSuccessListener(p -> {
             if (s != screen) return;
             if (!p.exists()) {
                 body.addView(Ui.text(this, "المنشور محذوف", 16, false));
@@ -2550,6 +2587,7 @@ public class MainActivity extends Activity {
             body.addView(count);
             LinearLayout list = Ui.column(this);
             body.addView(list);
+            list.setTag(Skeleton.COMMENTS);
             paged(post.collection("comments").orderBy("createdAt", Query.Direction.ASCENDING), null, 100,
                     list, s, page -> {
                         for (DocumentSnapshot c : page) {
@@ -2984,7 +3022,7 @@ public class MainActivity extends Activity {
     private void library(String id) {
         int s = clear();
         heading.setText("المكتبة");
-        loading(db.collection("libraries").document(id).get(), body).addOnSuccessListener(d -> {
+        loading(db.collection("libraries").document(id).get(), body, Skeleton.HEADER).addOnSuccessListener(d -> {
             if (s != screen) return;
             if (!d.exists()) {
                 body.addView(Ui.text(this, "المكتبة محذوفة", 16, false));
@@ -3421,7 +3459,7 @@ public class MainActivity extends Activity {
     private void profile(String id) {
         int s = clear();
         heading.setText("الملف الشخصي");
-        loading(db.collection("users").document(id).get(), body).addOnSuccessListener(d -> {
+        loading(db.collection("users").document(id).get(), body, Skeleton.HEADER).addOnSuccessListener(d -> {
             if (s != screen || !d.exists()) return;
             boolean me = id.equals(uid);
 
