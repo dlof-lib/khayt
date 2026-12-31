@@ -19,7 +19,7 @@ import java.util.Map;
 final class Badges {
     private static final String[] SYMBOLS = {"صح", "نجمة", "معيّن", "بريق"};
     private static final String[] COLOR_NAMES = {"أزرق", "ذهبي", "أخضر", "بنفسجي", "وردي", "أسود"};
-    private static final int[] COLORS = {0xFF1565C0, 0xFF9A6B00, 0xFF137A3A, 0xFF5E35B1, 0xFFB0246B, 0xFF222222};
+    private static final int[] COLORS = {0xFF1384E8, 0xFFD99A00, 0xFF1FA855, 0xFF7B4DE0, 0xFFE0397A, 0xFF262626};
     private static final Map<String, Task<DocumentSnapshot>> known = new HashMap<>();
 
     private static DocumentReference doc(String collection, String key) {
@@ -28,11 +28,11 @@ final class Badges {
 
     /** A chip that stays hidden unless the key ("u_" account, "l_" library) is verified. */
     static TextView chip(Activity a, String key) {
-        TextView t = Ui.text(a, "", 13, true);
+        TextView t = Ui.text(a, "", 11, true);
         t.setVisibility(View.GONE);
         t.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        t.setCompoundDrawablePadding(Ui.dp(a, 6));
-        t.setPadding(Ui.dp(a, 8), Ui.dp(a, 3), Ui.dp(a, 12), Ui.dp(a, 3));
+        t.setCompoundDrawablePadding(Ui.dp(a, 5));
+        t.setPadding(Ui.dp(a, 6), Ui.dp(a, 2), Ui.dp(a, 10), Ui.dp(a, 2));
         android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(-2, -2);
         lp.setMargins(0, Ui.dp(a, 4), 0, Ui.dp(a, 2));
         t.setLayoutParams(lp);
@@ -45,18 +45,21 @@ final class Badges {
             if (!d.exists()) return;
             boolean library = key.startsWith("l_");
             int color = COLORS[pick(d, "color", COLORS.length)];
-            Seal seal = new Seal(color, pick(d, "symbol", SYMBOLS.length), library, Ui.dp(a, 24));
-            seal.setBounds(0, 0, Ui.dp(a, 24), Ui.dp(a, 24));
+            Seal seal = new Seal(color, pick(d, "symbol", SYMBOLS.length), library, Ui.dp(a, 18));
+            seal.setBounds(0, 0, Ui.dp(a, 18), Ui.dp(a, 18));
             t.setCompoundDrawablesRelative(seal, null, null, null);
             android.graphics.drawable.GradientDrawable pill = new android.graphics.drawable.GradientDrawable();
-            pill.setOrientation(android.graphics.drawable.GradientDrawable.Orientation.TL_BR);
-            pill.setColors(new int[]{Seal.mix(color, Color.WHITE, 0.82f), Seal.mix(color, Color.WHITE, 0.95f)});
-            pill.setStroke(Ui.dp(a, 1), Seal.mix(color, Color.WHITE, 0.6f));
+            pill.setColor(Color.WHITE);
+            pill.setStroke(Ui.dp(a, 1), 0xFFE6E0D2);
             pill.setCornerRadius(Ui.dp(a, 20));
             t.setBackground(pill);
             t.setText(library ? "مكتبة موثقة" : "حساب موثق");
-            t.setTextColor(color);
+            t.setTextColor(Ui.INK);
             t.setVisibility(View.VISIBLE);
+            t.setOnClickListener(v -> new AlertDialog.Builder(a)
+                    .setTitle(t.getText())
+                    .setMessage("منحت إدارة Goloc هذه العلامة، وصاحبها يختار رمزها ولونها.")
+                    .setPositiveButton("حسناً", null).show());
         });
         return t;
     }
@@ -91,7 +94,7 @@ final class Badges {
         }
         task.addOnSuccessListener(d -> {
             if (d.exists()) face.mark(new Seal(COLORS[pick(d, "color", COLORS.length)],
-                    pick(d, "symbol", SYMBOLS.length), false, Ui.dp(face.getContext(), 20)));
+                    pick(d, "symbol", SYMBOLS.length), false, Ui.dp(face.getContext(), 18)));
         });
     }
 
