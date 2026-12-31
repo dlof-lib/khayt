@@ -4,7 +4,6 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.Typeface;
 import android.os.SystemClock;
 import android.view.View;
@@ -18,7 +17,6 @@ final class Splash extends View {
 
     private final float d = getResources().getDisplayMetrics().density;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Path body = new Path(), beak = new Path();
     private final int[] where = new int[2];
     private long started;
 
@@ -26,24 +24,6 @@ final class Splash extends View {
         super(c);
         setClickable(true); // nothing behind it takes a touch
         setContentDescription("Goloc، جارٍ التحميل");
-
-        body.moveTo(29, 30);
-        body.cubicTo(30, 25, 34, 24, 38, 27);
-        body.lineTo(45, 32);
-        body.cubicTo(51, 30, 57, 30, 63, 32);
-        body.lineTo(70, 27);
-        body.cubicTo(74, 24, 78, 25, 79, 30);
-        body.cubicTo(84, 37, 87, 47, 87, 57);
-        body.cubicTo(87, 75, 73, 84, 54, 84);
-        body.cubicTo(35, 84, 21, 75, 21, 57);
-        body.cubicTo(21, 47, 24, 37, 29, 30);
-        body.close();
-
-        beak.moveTo(48, 66);
-        beak.quadTo(54, 63.5f, 60, 66);
-        beak.quadTo(58.5f, 72, 54, 75);
-        beak.quadTo(49.5f, 72, 48, 66);
-        beak.close();
     }
 
     @Override
@@ -104,25 +84,7 @@ final class Splash extends View {
         c.scale(scale, scale);
         c.scale(1 + squash, 1 - squash, 0, 30);
         c.translate(-54, -54);
-        paint.setColor(Ui.INK);
-        c.drawPath(body, paint);
-        eye(c, 40.5f, 42, open, look);
-        eye(c, 67.5f, 66, open, look);
-        paint.setColor(Ui.YELLOW);
-        c.drawPath(beak, paint);
-        c.restore();
-    }
-
-    private void eye(Canvas c, float white, float pupil, float open, float look) {
-        float lid = Math.max(0.08f, open);
-        c.save();
-        c.scale(1, lid, white, 53);
-        paint.setColor(0xFFFFFFFF);
-        c.drawOval(white - 10, 41, white + 10, 65, paint);
-        paint.setColor(Ui.INK);
-        c.drawOval(pupil - 5.5f + look, 47.5f, pupil + 5.5f + look, 60.5f, paint);
-        paint.setColor(0xFFFFFFFF);
-        c.drawCircle(pupil + 2 + look, 51, 2, paint);
+        Owl.draw(c, paint, open, look);
         c.restore();
     }
 
