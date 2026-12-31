@@ -31,7 +31,13 @@ final class Icons {
             {"✉", R.drawable.ic_ui_mail},
             {"📞", R.drawable.ic_ui_phone},
             {"📝", R.drawable.ic_ui_note},
-            {"⧉", R.drawable.ic_ui_copy}};
+            {"⧉", R.drawable.ic_ui_copy},
+            {"⌖", R.drawable.ic_ui_place},
+            {"⬇", R.drawable.ic_ui_download},
+            {"↗", R.drawable.ic_ui_share},
+            {"▤", R.drawable.ic_ui_files},
+            {"★", R.drawable.ic_ui_star},
+            {"▷", R.drawable.ic_ui_play}};
 
     static CharSequence text(Context c, String label, int color) {
         for (Object[] k : KNOWN) {
