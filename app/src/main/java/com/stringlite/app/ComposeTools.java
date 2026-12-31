@@ -96,13 +96,13 @@ final class ComposeTools {
             }
             keys[n] = Ui.small(a, names[n], v -> {
                 for (int k = 0; k < keys.length; k++) {
-                    keys[k].setText(Icons.text(a, (k == n ? "● " : "") + names[k], Ui.BLUE));
+                    keys[k].setText(Icons.text(a, (k == n ? "● " : "") + names[k], Ui.ACCENT));
                 }
                 section(a, n, panel, title, text, history);
             });
             line.addView(keys[n]);
         }
-        keys[0].setText(Icons.text(a, "● " + names[0], Ui.BLUE));
+        keys[0].setText(Icons.text(a, "● " + names[0], Ui.ACCENT));
         tools.addView(tabs);
         tools.addView(panel);
         tools.addView(Ui.button(a, "مسح النص", v -> change(text, history, s -> "")));
@@ -181,7 +181,7 @@ final class ComposeTools {
             });
             add.accept("نسخ الكل", () -> {
                 ClipboardManager c = (ClipboardManager) a.getSystemService(Activity.CLIPBOARD_SERVICE);
-                c.setPrimaryClip(ClipData.newPlainText("خيط", Inline.spoken(text.getText().toString())));
+                c.setPrimaryClip(ClipData.newPlainText("Goloc", Inline.spoken(text.getText().toString())));
                 Ui.toast(a, "نُسخ النص");
             });
             add.accept("حفظ مسودة", () -> saveDraft(a, title, text));
@@ -291,7 +291,7 @@ final class ComposeTools {
         words.setText(text.getText().subSequence(Math.min(x, y), Math.max(x, y)));
         String copied = clipboard(a).trim();
         if (kind < 2 && !LinkKinds.build(kind, copied).isEmpty()) value.setText(copied);
-        ask(a, Icons.text(a, LinkKinds.NAMES[kind], Ui.BLUE), words, value, () -> {
+        ask(a, Icons.text(a, LinkKinds.NAMES[kind], Ui.ACCENT), words, value, () -> {
             String w = words.getText().toString().replaceAll("[\\[\\]\n]", " ").trim();
             String u = LinkKinds.build(kind, value.getText().toString());
             String mark = "[" + w + "](" + u + ")";
@@ -408,7 +408,7 @@ final class ComposeTools {
         android.text.SpannableString s = new android.text.SpannableString(Inline.parse(raw, links));
         for (Inline.Link l : links) {
             s.setSpan(new android.text.style.UnderlineSpan(), l.start, l.end, 0);
-            s.setSpan(new android.text.style.ForegroundColorSpan(Ui.BLUE), l.start, l.end, 0);
+            s.setSpan(new android.text.style.ForegroundColorSpan(Ui.ACCENT), l.start, l.end, 0);
         }
         return s;
     }
