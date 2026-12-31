@@ -3,16 +3,19 @@ package com.stringlite.app;
 import android.graphics.*;
 import android.graphics.drawable.Drawable;
 
-/** The verification emblem, drawn on a 24 unit grid: a scalloped seal for accounts, a shield for libraries. */
+/**
+ * Goloc's verification mark on a 24 unit grid: a soft twelve-lobed seal for accounts,
+ * a rounded square for libraries, with a bold white symbol.
+ */
 final class Seal extends Drawable {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final int color, symbol, size;
-    private final boolean shield;
+    private final boolean library;
 
-    Seal(int color, int symbol, boolean shield, int size) {
+    Seal(int color, int symbol, boolean library, int size) {
         this.color = color;
         this.symbol = symbol;
-        this.shield = shield;
+        this.library = library;
         this.size = size;
     }
 
@@ -22,34 +25,23 @@ final class Seal extends Drawable {
         c.translate(getBounds().left, getBounds().top);
         c.scale(getBounds().width() / 24f, getBounds().height() / 24f);
 
-        Path body = shield ? shield() : scallop();
+        Path body = library ? square() : rosette();
+        // A white edge keeps it clear over a picture.
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeJoin(Paint.Join.ROUND);
+        paint.setStrokeWidth(2);
+        paint.setColor(Color.WHITE);
+        c.drawPath(body, paint);
         paint.setStyle(Paint.Style.FILL);
-        paint.setShader(new LinearGradient(4, 2, 20, 22, mix(color, Color.WHITE, 0.3f), color, Shader.TileMode.CLAMP));
+        paint.setShader(new LinearGradient(3, 2, 21, 22,
+                new int[]{shade(color, -22, 0.25f), color, shade(color, 14, -0.18f)}, null, Shader.TileMode.CLAMP));
         c.drawPath(body, paint);
         paint.setShader(null);
-
-        // A soft light on the upper half, then a thin inner ring.
-        c.save();
-        c.clipPath(body);
-        paint.setColor(0x30FFFFFF);
-        c.drawOval(-3, -9, 27, 11, paint);
-        c.restore();
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(0.7f);
-        paint.setColor(0x99FFFFFF);
-        if (shield) {
-            c.save();
-            c.scale(0.8f, 0.8f, 12, 12);
-            c.drawPath(body, paint);
-            c.restore();
-        } else {
-            c.drawCircle(12, 12, 8, paint);
-        }
 
         paint.setColor(Color.WHITE);
         if (symbol == 0) {
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(2.4f);
+            paint.setStrokeWidth(2.6f);
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeJoin(Paint.Join.ROUND);
             Path tick = new Path();
@@ -81,29 +73,33 @@ final class Seal extends Drawable {
         return p;
     }
 
-    /** Ten rounded petals around the middle. */
-    private static Path scallop() {
+    private static Path rosette() {
         Path p = new Path();
-        for (int i = 0; i <= 10; i++) {
-            double valley = Math.PI * 2 * i / 10, peak = valley - Math.PI / 10;
-            float x = 12 + (float) (9.8 * Math.cos(valley)), y = 12 + (float) (9.8 * Math.sin(valley));
+        for (int i = 0; i < 144; i++) {
+            double angle = Math.PI * 2 * i / 144;
+            double r = 11 - 0.6 * (1 - Math.cos(12 * angle));
+            float x = 12 + (float) (r * Math.cos(angle)), y = 12 + (float) (r * Math.sin(angle));
             if (i == 0) p.moveTo(x, y);
-            else p.quadTo(12 + (float) (13 * Math.cos(peak)), 12 + (float) (13 * Math.sin(peak)), x, y);
+            else p.lineTo(x, y);
         }
         p.close();
         return p;
     }
 
-    private static Path shield() {
+    private static Path square() {
         Path p = new Path();
-        p.moveTo(12, 1);
-        p.lineTo(21.5f, 4.5f);
-        p.lineTo(21.5f, 12);
-        p.cubicTo(21.5f, 17.5f, 17, 21.5f, 12, 23);
-        p.cubicTo(7, 21.5f, 2.5f, 17.5f, 2.5f, 12);
-        p.lineTo(2.5f, 4.5f);
-        p.close();
+        p.addRoundRect(2, 2, 22, 22, 6.5f, 6.5f, Path.Direction.CW);
         return p;
+    }
+
+    /** The colour turned a little round the wheel, and lighter (amount above zero) or darker. */
+    private static int shade(int color, float turn, float amount) {
+        float[] hsv = new float[3];
+        Color.colorToHSV(color, hsv);
+        hsv[0] = (hsv[0] + turn + 360) % 360;
+        if (hsv[1] < 0.1f) hsv[0] = 0; // greys have no hue to turn
+        int turned = Color.HSVToColor(hsv);
+        return mix(turned, amount > 0 ? Color.WHITE : Color.BLACK, Math.abs(amount));
     }
 
     static int mix(int a, int b, float t) {
