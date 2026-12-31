@@ -6,12 +6,12 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.PathMeasure;
+import android.os.SystemClock;
 import android.view.View;
 
 /** The app's frame drawn from one idea, a thread: loader, header stitch and bottom bar. */
 final class Chrome {
-    private static final int BLUE = 0xFF1565C0, IDLE = 0xFF5E6E88;
+    private static final int ACTIVE = 0xFF8A6100, IDLE = 0xFF756B58;
 
     private static Paint line(int color, float width) {
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -22,20 +22,27 @@ final class Chrome {
         return p;
     }
 
-    /** The thread of the app icon, sewn and unsewn by a golden tip. Still when animations are off. */
+    /**
+     * The app's owl inside a turning golden thread, blinking and glancing while something loads.
+     * Fades in late so a quick load does not flash it. Still when animations are off.
+     */
     static final class Loader extends View {
         private final float d = getResources().getDisplayMetrics().density;
-        private final Path thread = new Path(), part = new Path();
-        private final PathMeasure measure;
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint track = line(0x26E0A800, 3 * d), thread = line(Art.GOLD, 3 * d);
+        private long started;
 
         Loader(Context c) {
             super(c);
             setContentDescription("جارٍ التحميل");
-            thread.moveTo(22, 70);
-            thread.cubicTo(30, 28, 62, 24, 62, 48);
-            thread.cubicTo(62, 70, 38, 72, 42, 54);
-            thread.cubicTo(47, 32, 82, 36, 86, 62);
-            measure = new PathMeasure(thread, false);
+        }
+
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            started = SystemClock.uptimeMillis();
+            setAlpha(0);
+            animate().alpha(1).setStartDelay(150).setDuration(200);
         }
 
         @Override
@@ -46,29 +53,34 @@ final class Chrome {
         @Override
         protected void onDraw(Canvas c) {
             boolean moving = ValueAnimator.areAnimatorsEnabled();
-            float t = moving ? (System.currentTimeMillis() % 1800) / 1800f : 0.5f;
-            // First half sews the thread, second half pulls its tail through.
-            float length = measure.getLength();
-            float from = t < 0.5f ? 0 : ease(t * 2 - 1) * length;
-            float to = t < 0.5f ? ease(t * 2) * length : length;
-            c.save();
-            c.translate(getWidth() / 2f - 54 * 1.4f * d, getHeight() / 2f - 50 * 1.4f * d);
-            c.scale(1.4f * d, 1.4f * d);
-            c.drawPath(thread, line(0x221565C0, 6));
-            part.reset();
-            measure.getSegment(from, to, part, true);
-            c.drawPath(part, line(BLUE, 6));
-            float[] tip = new float[2];
-            measure.getPosTan(to, tip, null);
-            Paint gold = line(Art.GOLD, 0);
-            gold.setStyle(Paint.Style.FILL);
-            c.drawCircle(tip[0], tip[1], 5, gold);
-            c.restore();
-            if (moving && isShown()) postInvalidateOnAnimation();
-        }
+            long t = moving ? SystemClock.uptimeMillis() - started : 0;
+            float x = getWidth() / 2f, y = getHeight() / 2f, r = 44 * d;
 
-        private static float ease(float x) {
-            return x * x * (3 - 2 * x);
+            // The thread: it turns, and grows and shrinks as it goes.
+            float sweep = 150 - 90 * (float) Math.cos(t / 1800.0 * 2 * Math.PI);
+            float head = -90 + (t % 1500) * 360 / 1500f;
+            c.drawCircle(x, y, r, track);
+            c.drawArc(x - r, y - r, x + r, y + r, head - sweep, sweep, false, thread);
+            double angle = Math.toRadians(head);
+            fill.setStyle(Paint.Style.FILL);
+            fill.setColor(Art.GOLD);
+            c.drawCircle(x + r * (float) Math.cos(angle), y + r * (float) Math.sin(angle), 5 * d, fill);
+
+            // The owl: a blink every 2.4 s, a look left and right every 3.6 s.
+            float open = 1, look = 0;
+            long blink = (t + 1500) % 2400, glance = t % 3600;
+            if (moving && blink < 180) open = Math.abs(blink - 90) / 90f;
+            if (glance > 1300 && glance < 2500) {
+                look = (float) Math.sin((glance - 1300) / 1200f * 2 * Math.PI) * 2.5f;
+            }
+            c.save();
+            c.translate(x, y);
+            c.scale(.85f * d, .85f * d);
+            c.translate(-54, -54);
+            Owl.draw(c, fill, open, look);
+            c.restore();
+
+            if (moving && isShown()) postInvalidateOnAnimation();
         }
     }
 
@@ -87,8 +99,8 @@ final class Chrome {
             for (float x = start; x <= end; x += 4 * d) {
                 wave.lineTo(x, y + (float) Math.sin(x / (22 * d)) * 3 * d);
             }
-            c.drawPath(wave, line(Art.GOLD, 1.6f * d));
-            Paint ball = line(Art.GOLD, 0);
+            c.drawPath(wave, line(0x661F1B16, 1.6f * d));
+            Paint ball = line(0xFF1F1B16, 0);
             ball.setStyle(Paint.Style.FILL);
             c.drawCircle(start, y, 5 * d, ball);
         }
@@ -124,7 +136,7 @@ final class Chrome {
         @Override
         protected void onDraw(Canvas c) {
             float d = getResources().getDisplayMetrics().density, x = getWidth() / 2f, y = 24 * d;
-            int color = on ? BLUE : IDLE;
+            int color = on ? ACTIVE : IDLE;
             Paint p = line(color, (on ? 2.4f : 1.8f) * d);
             p.setStrokeJoin(Paint.Join.ROUND);
             Path s = new Path();
