@@ -122,11 +122,11 @@ public class MainActivity extends Activity {
         getWindow().getDecorView().setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
 
         LinearLayout root = Ui.column(this);
-        root.setBackgroundColor(Color.rgb(243, 246, 251));
+        root.setBackgroundColor(Color.rgb(255, 251, 240));
         int p = Ui.dp(this, PostStyle.PAGE_PADDING);
         header = Ui.column(this);
         GradientDrawable cloth = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFF0D47A1, 0xFF1976D2});
+                new int[]{0xFFFFC92E, 0xFFFFD552});
         float round = Ui.dp(this, 26);
         cloth.setCornerRadii(new float[]{0, 0, 0, 0, round, round, round, round});
         header.setBackground(cloth);
@@ -135,11 +135,11 @@ public class MainActivity extends Activity {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(p, 0, p, 0);
         arrow = Ui.text(this, "→", 22, true);
-        arrow.setTextColor(Color.WHITE);
+        arrow.setTextColor(Ui.INK);
         arrow.setGravity(Gravity.CENTER);
         GradientDrawable circle = new GradientDrawable();
         circle.setShape(GradientDrawable.OVAL);
-        circle.setColor(0x33FFFFFF);
+        circle.setColor(0x1F1F1B16);
         arrow.setBackground(circle);
         arrow.setContentDescription("رجوع");
         arrow.setVisibility(View.GONE);
@@ -148,12 +148,11 @@ public class MainActivity extends Activity {
         around.setMarginEnd(p);
         bar.addView(arrow, around);
         heading = Ui.text(this, "", 19, true);
-        heading.setTextColor(Color.WHITE);
+        heading.setTextColor(Ui.INK);
         heading.setSingleLine(true);
         bar.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView title = Ui.text(this, "خيط", 30, false);
-        title.setTypeface(Typeface.createFromAsset(getAssets(), "fonts/ruqaa.ttf"));
-        title.setTextColor(Art.GOLD);
+        TextView title = Ui.text(this, "Goloc", 26, true);
+        title.setTextColor(Ui.INK);
         bar.addView(title);
         header.addView(bar, new LinearLayout.LayoutParams(-1, Ui.dp(this, 62)));
         header.addView(new Chrome.Stitch(this), new LinearLayout.LayoutParams(-1, Ui.dp(this, 16)));
@@ -175,7 +174,8 @@ public class MainActivity extends Activity {
         body.setClipToPadding(false); // posts reach both edges of the screen
         body.setClipChildren(false);
         scroll.addView(body);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(new PullRefresh(this, scroll, this::canRefresh, this::refresh),
+                new LinearLayout.LayoutParams(-1, 0, 1));
         composer = Ui.column(this);
         composer.setBackgroundColor(Color.WHITE);
         composer.setVisibility(View.GONE);
@@ -279,6 +279,26 @@ public class MainActivity extends Activity {
         if (current != null) current.run();
     }
 
+    /** Not before sign-in, and never where loading again would lose typed words. */
+    private boolean canRefresh() {
+        return current != null && nav.getVisibility() == View.VISIBLE
+                && !heading.getText().toString().equals("منشور جديد")
+                && !typed(body) && !typed(composer);
+    }
+
+    private static boolean typed(View v) {
+        if (v instanceof android.widget.EditText) {
+            return ((android.widget.EditText) v).length() > 0;
+        }
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) v;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                if (typed(group.getChildAt(i))) return true;
+            }
+        }
+        return false;
+    }
+
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
@@ -365,12 +385,26 @@ public class MainActivity extends Activity {
     }
 
     private <T> Task<T> loading(Task<T> task, LinearLayout into) {
-        View yarn = new Chrome.Loader(this);
+        return waiting(task, into, new Chrome.Loader(this));
+    }
+
+    /** Like loading, with the outline of the coming content in place of the owl. */
+    private <T> Task<T> loading(Task<T> task, LinearLayout into, int shape) {
+        // Under content that is already there, one outline is enough.
+        int count = into.getChildCount() > 0 ? 1 : shape == Skeleton.ROWS ? 6 : shape == Skeleton.HEADER || shape == Skeleton.THREAD ? 1
+                : shape == Skeleton.COMMENTS ? 4 : 3;
+        Skeleton outline = new Skeleton(this, shape, count);
+        outline.setTag(PostStyle.POST); // edge to edge, as a post is
+        if (shape == Skeleton.THREAD) PostStyle.edge(this, outline); // as the post under it will be
+        return waiting(task, into, outline);
+    }
+
+    private <T> Task<T> waiting(Task<T> task, LinearLayout into, View yarn) {
         into.addView(yarn);
         TextView slow = Ui.text(this, "الاتصال بطيء، ما زلنا نحاول…", 14, false);
         slow.setGravity(Gravity.CENTER);
         Runnable warn = () -> {
-            if (!task.isComplete()) into.addView(slow);
+            if (!task.isComplete()) into.addView(slow, into.indexOfChild(yarn));
         };
         into.postDelayed(warn, 8000);
         task.addOnCompleteListener(t -> {
@@ -381,23 +415,33 @@ public class MainActivity extends Activity {
         return task;
     }
 
+    private Splash opening;
+
     private void splash() {
         clear();
         header.setVisibility(View.GONE);
         nav.setVisibility(View.GONE);
-        TextView name = Ui.text(this, "خيط", 64, false);
-        name.setTypeface(Typeface.createFromAsset(getAssets(), "fonts/ruqaa.ttf"));
-        name.setTextColor(Ui.BLUE);
-        name.setGravity(Gravity.CENTER);
-        name.setPadding(0, Ui.dp(this, 160), 0, 0);
-        body.addView(name);
-        body.addView(new Chrome.Loader(this));
+        opening = new Splash(this);
+        addContentView(opening, new android.view.ViewGroup.LayoutParams(-1, -1));
+    }
+
+    /** Fades the opening screen away once there is something behind it. */
+    private void closeSplash() {
+        if (opening == null) return;
+        View gone = opening;
+        opening = null;
+        gone.setClickable(false);
+        gone.animate().alpha(0).setDuration(250).withEndAction(() -> {
+            android.view.ViewParent parent = gone.getParent();
+            if (parent != null) ((android.view.ViewGroup) parent).removeView(gone);
+        }).start();
     }
 
     /** A bar that stays under the page: the comment box. Empty on every other screen. */
     private LinearLayout composer;
 
     private int clear() {
+        closeSplash();
         if (reader != null) {
             reader.dismiss();
             reader = null;
@@ -595,7 +639,7 @@ public class MainActivity extends Activity {
         domain.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, DOMAINS));
         EditText library = limit(Ui.input(this, "اسم مكتبتك", false), 40);
         CheckBox agree = new CheckBox(this);
-        agree.setText("أوافق على قوانين خيط");
+        agree.setText("أوافق على قوانين Goloc");
         body.addView(name);
         body.addView(Ui.text(this, "المجال", 14, false));
         body.addView(domain);
@@ -687,7 +731,7 @@ public class MainActivity extends Activity {
         int kind = n.optInt("kind", NoticePlan.SOCIAL);
         String who = n.optString("who"), link = n.optString("link"), words = n.optString("text");
         LinearLayout card = Ui.card(this);
-        if (fresh) card.setBackground(bubble(0xFFE7F0FD, 18));
+        if (fresh) card.setBackground(bubble(0xFFFFF3CC, 18));
         LinearLayout row = Ui.row(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
 
@@ -702,7 +746,7 @@ public class MainActivity extends Activity {
         }
         face.addView(picture, new FrameLayout.LayoutParams(Ui.dp(this, 50), Ui.dp(this, 50)));
         String[] marks = {"@", "+", "♥", "✎"};
-        int[] colours = {0xFF1565C0, 0xFF00796B, 0xFFC62828, 0xFF5E35B1};
+        int[] colours = {0xFF8A6100, 0xFF00796B, 0xFFC62828, 0xFF5E35B1};
         int k = Math.max(0, Math.min(3, kind));
         TextView mark = Ui.text(this, marks[k], 11, true);
         mark.setTextColor(0xFFFFFFFF);
@@ -720,14 +764,14 @@ public class MainActivity extends Activity {
         text.setEllipsize(android.text.TextUtils.TruncateAt.END);
         column.addView(text);
         TextView when = Ui.text(this, ago(new Date(n.optLong("at"))).replace(" · ", ""), 12, false);
-        when.setTextColor(fresh ? Ui.BLUE : PostStyle.MUTED);
+        when.setTextColor(fresh ? Ui.ACCENT : PostStyle.MUTED);
         column.addView(when);
         row.addView(column, new LinearLayout.LayoutParams(0, -2, 1));
 
         if (link.startsWith("khayt://p/")) {
             ImageView thumb = new ImageView(this);
             thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            thumb.setBackground(bubble(0xFFDCE4F0, 12));
+            thumb.setBackground(bubble(0xFFEDE4CC, 12));
             thumb.setClipToOutline(true);
             thumb.setVisibility(View.GONE);
             row.addView(thumb, new LinearLayout.LayoutParams(Ui.dp(this, 76), Ui.dp(this, 56)));
@@ -750,7 +794,7 @@ public class MainActivity extends Activity {
     private void noticeSettings(int s) {
         int hours = Notifier.hours(this);
         if (!Notifier.allowed(this)) {
-            body.addView(Ui.text(this, "إشعارات الهاتف غير مسموحة لخيط", 14, false));
+            body.addView(Ui.text(this, "إشعارات الهاتف غير مسموحة لـ Goloc", 14, false));
             body.addView(Ui.button(this, "السماح من إعدادات الهاتف", v -> startActivity(
                     new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                             .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName()))));
@@ -796,7 +840,7 @@ public class MainActivity extends Activity {
     private void home() {
         clear();
         heading.setText("الرئيسية");
-        body.addView(SearchBar.door(this, "ابحث في خيط", () -> openSearch("", 0)));
+        body.addView(SearchBar.door(this, "ابحث في Goloc", () -> openSearch("", 0)));
         body.addView(Ui.primary(this, "✎ منشور جديد", v -> open(() -> compose(null))));
         body.addView(choices(new String[]{"الكل", "متابعاتي"}, followingOnly ? 1 : 0, i -> {
             if (followingOnly && i == 1) linksChanged(); // pressing again reloads the lists
@@ -841,7 +885,7 @@ public class MainActivity extends Activity {
         }
         Task<List<DocumentSnapshot>> follows = Pager.all(db.collection("follows").whereEqualTo("userId", uid));
         Task<List<DocumentSnapshot>> joined = Pager.all(db.collection("memberships").whereEqualTo("userId", uid));
-        loading(Tasks.whenAll(follows, joined), list).addOnSuccessListener(x -> {
+        loading(Tasks.whenAll(follows, joined), list, Skeleton.POSTS).addOnSuccessListener(x -> {
             if (s != screen) return;
             List<String> people = new ArrayList<>(), libs = new ArrayList<>();
             for (DocumentSnapshot d : follows.getResult()) people.add(str(d, "targetId"));
@@ -855,7 +899,9 @@ public class MainActivity extends Activity {
     private void paged(Query q, DocumentSnapshot after, int size, LinearLayout into, int s,
                        Consumer<List<DocumentSnapshot>> add, String empty) {
         Query step = after == null ? q.limit(size) : q.startAfter(after).limit(size);
-        loading(step.get(), into).addOnSuccessListener(snap -> {
+        // A list may name its own outline in its tag; people and libraries are rows.
+        int shape = into.getTag() instanceof Integer ? (Integer) into.getTag() : Skeleton.ROWS;
+        loading(step.get(), into, shape).addOnSuccessListener(snap -> {
             if (s != screen) return;
             List<DocumentSnapshot> got = snap.getDocuments();
             if (after == null && got.isEmpty() && empty != null) into.addView(Ui.text(this, empty, 15, false));
@@ -894,7 +940,7 @@ public class MainActivity extends Activity {
                           int s, int shown, int scanned) {
         Query q = db.collection("posts").orderBy(FieldPath.documentId());
         if (after != null) q = q.startAfter(after);
-        loading(q.limit(50).get(), list).addOnSuccessListener(snap -> {
+        loading(q.limit(50).get(), list, Skeleton.POSTS).addOnSuccessListener(snap -> {
             if (s != screen) return;
             int found = shown;
             for (DocumentSnapshot d : snap) {
@@ -937,7 +983,7 @@ public class MainActivity extends Activity {
             if (after != null) q = q.startAfter(after);
             tasks.add(q.limit(PAGE).get());
         }
-        loading(Tasks.whenAll(tasks), list).addOnSuccessListener(x -> {
+        loading(Tasks.whenAll(tasks), list, Skeleton.POSTS).addOnSuccessListener(x -> {
             if (s != screen) return;
             TreeMap<String, DocumentSnapshot> all = new TreeMap<>();
             boolean full = false;
@@ -1108,7 +1154,7 @@ public class MainActivity extends Activity {
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.addView(Ui.text(this, "عمليات البحث الأخيرة", 15, true), new LinearLayout.LayoutParams(0, -2, 1));
         TextView wipe = Ui.text(this, "مسح الكل", 13, true);
-        wipe.setTextColor(Ui.BLUE);
+        wipe.setTextColor(Ui.ACCENT);
         wipe.setGravity(Gravity.CENTER);
         wipe.setMinHeight(Ui.dp(this, 48));
         wipe.setOnClickListener(v -> {
@@ -1120,7 +1166,7 @@ public class MainActivity extends Activity {
         Art.Flow chips = new Art.Flow(this);
         for (String words : all) {
             TextView chip = Ui.text(this, words, 14, false);
-            chip.setBackground(flat(Color.rgb(232, 240, 253)));
+            chip.setBackground(flat(Color.rgb(255, 243, 204)));
             chip.setGravity(Gravity.CENTER);
             chip.setMinHeight(Ui.dp(this, 40));
             chip.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
@@ -1156,7 +1202,7 @@ public class MainActivity extends Activity {
                 if (!words.isEmpty() && name.startsWith(words)) {
                     TextView line = (TextView) ((LinearLayout) card.getChildAt(0)).getChildAt(1);
                     android.text.SpannableString marked = new android.text.SpannableString(line.getText());
-                    marked.setSpan(new android.text.style.ForegroundColorSpan(Ui.BLUE), 2, 2 + words.length(), 0);
+                    marked.setSpan(new android.text.style.ForegroundColorSpan(Ui.ACCENT), 2, 2 + words.length(), 0);
                     line.setText(marked);
                 }
                 card.setOnClickListener(v -> {
@@ -1186,7 +1232,7 @@ public class MainActivity extends Activity {
             draw.accept(find.libraries);
             return;
         }
-        loading(db.collection("libraries").orderBy("members", Query.Direction.DESCENDING).limit(200).get(), into)
+        loading(db.collection("libraries").orderBy("members", Query.Direction.DESCENDING).limit(200).get(), into, Skeleton.ROWS)
                 .addOnSuccessListener(q -> {
                     if (s != screen || into.getParent() == null) return;
                     find.libraries = new ArrayList<>(q.getDocuments());
@@ -1207,7 +1253,7 @@ public class MainActivity extends Activity {
                            int s, int found, int read) {
         Query q = db.collection("posts").orderBy(FieldPath.documentId());
         if (after != null) q = q.startAfter(after);
-        loading(q.limit(100).get(), foot).addOnSuccessListener(snap -> {
+        loading(q.limit(100).get(), foot, Skeleton.POSTS).addOnSuccessListener(snap -> {
             if (s != screen || foot.getWindowToken() == null) return;
             int hits = found;
             for (DocumentSnapshot d : snap) {
@@ -1251,7 +1297,7 @@ public class MainActivity extends Activity {
 
     private void page(Query q, DocumentSnapshot after, LinearLayout list, int s) {
         Query step = after == null ? q.limit(PAGE) : q.startAfter(after).limit(PAGE);
-        loading(step.get(), list).addOnSuccessListener(snap -> {
+        loading(step.get(), list, Skeleton.POSTS).addOnSuccessListener(snap -> {
             if (s != screen) return;
             for (DocumentSnapshot d : snap) {
                 if (!blocked.contains(str(d, "authorId"))) list.addView(postCard(d));
@@ -1432,7 +1478,7 @@ public class MainActivity extends Activity {
         linkify(content, text, tappedLink);
         content.setText(Article.shape(content.getText()));
         TextView expand = Ui.text(this, "عرض المزيد", 14, true);
-        expand.setTextColor(Ui.BLUE);
+        expand.setTextColor(Ui.ACCENT);
         expand.setVisibility(View.GONE);
         Runnable toggle = () -> {
             boolean closed = content.getMaxLines() == 8;
@@ -1460,7 +1506,7 @@ public class MainActivity extends Activity {
         });
         content.setOnLongClickListener(v -> {
             ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
-                    .setPrimaryClip(android.content.ClipData.newPlainText("خيط", Inline.plain(text)));
+                    .setPrimaryClip(android.content.ClipData.newPlainText("Goloc", Inline.plain(text)));
             Ui.toast(this, "نُسخ النص");
             return true;
         });
@@ -1581,7 +1627,7 @@ public class MainActivity extends Activity {
 
     private View quoteBox(String quoteId) {
         LinearLayout box = PostStyle.tinted(this);
-        LinearLayout inner = PostStyle.barred(this, box, Ui.BLUE);
+        LinearLayout inner = PostStyle.barred(this, box, Ui.ACCENT);
         TextView words = Ui.text(this, "…", 14, false);
         words.setMaxLines(5);
         inner.addView(words);
@@ -1591,8 +1637,8 @@ public class MainActivity extends Activity {
             } else if (blocked.contains(str(q, "authorId"))) {
                 words.setText("منشور من حساب حظرته");
             } else {
-                words.setText(Icons.text(this, "❝ " + bodyOf(q) + "\n— " + str(q, "authorName"), Ui.BLUE));
-                Names.user(str(q, "authorId"), n -> words.setText(Icons.text(this, "❝ " + bodyOf(q) + "\n— " + n, Ui.BLUE)));
+                words.setText(Icons.text(this, "❝ " + bodyOf(q) + "\n— " + str(q, "authorName"), Ui.ACCENT));
+                Names.user(str(q, "authorId"), n -> words.setText(Icons.text(this, "❝ " + bodyOf(q) + "\n— " + n, Ui.ACCENT)));
                 box.setOnClickListener(v -> open(() -> comments(quoteId)));
                 if (Boolean.TRUE.equals(q.getBoolean("ai"))) inner.addView(aiBadge(), 0);
             }
@@ -1716,7 +1762,7 @@ public class MainActivity extends Activity {
                     break;
                 case "نسخ النص":
                     ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
-                            .setPrimaryClip(ClipData.newPlainText("خيط", text + "\n— " + authorName));
+                            .setPrimaryClip(ClipData.newPlainText("Goloc", text + "\n— " + authorName));
                     Ui.toast(this, "نُسخ النص");
                     break;
                 case "نسخ رابط المنشور":
@@ -1871,7 +1917,7 @@ public class MainActivity extends Activity {
             cover(id, picture::setImageBitmap);
         }
         line.addView(picture);
-        String what = person ? "حساب في خيط" : "مكتبة في خيط";
+        String what = person ? "حساب في Goloc" : "مكتبة في Goloc";
         TextView words = Ui.text(this, what, 14, true);
         words.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
         if (person) Names.user(id, n -> words.setText(n + "\n" + what));
@@ -1896,7 +1942,7 @@ public class MainActivity extends Activity {
         for (String[] k : known) {
             if (domain.equals(k[0]) || domain.endsWith("." + k[0])) return android.graphics.Color.parseColor(k[1]);
         }
-        return Ui.BLUE;
+        return Ui.ACCENT;
     }
 
     private View linkCard(DocumentSnapshot d, String url, java.util.function.Consumer<View> love) {
@@ -1941,7 +1987,7 @@ public class MainActivity extends Activity {
             box.addView(frame, new LinearLayout.LayoutParams(-1, -2));
             words = Ui.column(this);
             words.setPadding(Ui.dp(this, 14), Ui.dp(this, 6), Ui.dp(this, 14), Ui.dp(this, 8));
-            words.setBackgroundColor(0xFFF3F6FB);
+            words.setBackgroundColor(0xFFFFFBF0);
             box.addView(words, new LinearLayout.LayoutParams(-1, -2));
         }
         TextView site = Ui.label(this, "🔗 " + (name.isEmpty() ? domain : name + "  |  " + domain), 12, false);
@@ -2018,7 +2064,7 @@ public class MainActivity extends Activity {
     }
 
     private static String postHeading(String title, String author) {
-        return title.isEmpty() ? "منشور " + author + " في خيط" : "«" + title + "» — " + author;
+        return title.isEmpty() ? "منشور " + author + " في Goloc" : "«" + title + "» — " + author;
     }
 
     private void shareLink(String text) {
@@ -2084,7 +2130,7 @@ public class MainActivity extends Activity {
             String row = places.group(1).trim();
             String city = places.group(2) == null ? "" : places.group(2).trim();
             android.graphics.drawable.Drawable pin = getDrawable(R.drawable.ic_ui_place).mutate();
-            pin.setTint(Ui.BLUE);
+            pin.setTint(Ui.ACCENT);
             pin.setBounds(0, 0, Ui.dp(this, 17), Ui.dp(this, 17));
             s.setSpan(new android.text.style.ImageSpan(pin), places.start(), places.start() + 1,
                     android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -2128,7 +2174,7 @@ public class MainActivity extends Activity {
         } else if (url.startsWith("copy:")) {
             confirm("نسخ «" + value + "»؟", () -> {
                 ClipboardManager c = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                c.setPrimaryClip(ClipData.newPlainText("خيط", value));
+                c.setPrimaryClip(ClipData.newPlainText("Goloc", value));
                 Ui.toast(this, "نُسخ");
             });
         } else if (url.startsWith("find:")) {
@@ -2238,17 +2284,17 @@ public class MainActivity extends Activity {
         ContentValues v = new ContentValues();
         v.put(MediaStore.Downloads.DISPLAY_NAME, "khayt_" + System.currentTimeMillis() + ".txt");
         v.put(MediaStore.Downloads.MIME_TYPE, "text/plain");
-        v.put(MediaStore.Downloads.RELATIVE_PATH, "Download/Khayt");
+        v.put(MediaStore.Downloads.RELATIVE_PATH, "Download/Goloc");
         Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
         if (uri == null) {
             Ui.toast(this, "تعذر الحفظ");
             return;
         }
-        String file = (title.isEmpty() ? "" : title + "\n\n") + text + "\n\n— " + authorName + " · خيط\n";
+        String file = (title.isEmpty() ? "" : title + "\n\n") + text + "\n\n— " + authorName + " · Goloc\n";
         try (OutputStream out = getContentResolver().openOutputStream(uri)) {
             if (out == null) throw new IOException("no stream");
             out.write(file.getBytes(StandardCharsets.UTF_8));
-            Ui.toast(this, "حُفظ في Download/Khayt");
+            Ui.toast(this, "حُفظ في Download/Goloc");
         } catch (IOException e) {
             getContentResolver().delete(uri, null, null);
             fail(e);
@@ -2299,7 +2345,7 @@ public class MainActivity extends Activity {
             text.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
             text.setLineSpacing(0, 1.3f);
             View line = new View(this);
-            line.setBackgroundColor(android.graphics.Color.rgb(230, 235, 244));
+            line.setBackgroundColor(android.graphics.Color.rgb(237, 228, 204));
             sheet.addView(title);
             sheet.addView(line, new LinearLayout.LayoutParams(-1, Ui.dp(this, 1)));
             sheet.addView(text);
@@ -2527,7 +2573,7 @@ public class MainActivity extends Activity {
         int s = clear();
         heading.setText("التعليقات");
         DocumentReference post = db.collection("posts").document(postId);
-        loading(post.get(), body).addOnSuccessListener(p -> {
+        loading(post.get(), body, Skeleton.THREAD).addOnSuccessListener(p -> {
             if (s != screen) return;
             if (!p.exists()) {
                 body.addView(Ui.text(this, "المنشور محذوف", 16, false));
@@ -2541,6 +2587,7 @@ public class MainActivity extends Activity {
             body.addView(count);
             LinearLayout list = Ui.column(this);
             body.addView(list);
+            list.setTag(Skeleton.COMMENTS);
             paged(post.collection("comments").orderBy("createdAt", Query.Direction.ASCENDING), null, 100,
                     list, s, page -> {
                         for (DocumentSnapshot c : page) {
@@ -2560,12 +2607,12 @@ public class MainActivity extends Activity {
                 | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         text.setMaxLines(4);
         text.setTextSize(15);
-        text.setBackground(bubble(0xFFF1F4F9, 22));
+        text.setBackground(bubble(0xFFFAF6EA, 22));
         text.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
         text.setMinHeight(Ui.dp(this, 44));
 
         View rule = new View(this);
-        rule.setBackgroundColor(0xFFE3E9F3);
+        rule.setBackgroundColor(0xFFEDE4CC);
         composer.addView(rule, new LinearLayout.LayoutParams(-1, Math.max(1, Ui.dp(this, 1))));
         LinearLayout faces = Ui.row(this);
         for (String face : new String[]{"❤️", "👏", "🔥", "😍", "😂", "🤔", "🙏"}) {
@@ -2590,7 +2637,7 @@ public class MainActivity extends Activity {
         Art.Action sticker = new Art.Action(this, Art.Action.STICKER);
         row.addView(sticker, new LinearLayout.LayoutParams(Ui.dp(this, 44), -2));
         TextView send = Ui.text(this, "نشر", 15, true);
-        send.setTextColor(Ui.BLUE);
+        send.setTextColor(Ui.ACCENT);
         send.setGravity(Gravity.CENTER);
         send.setMinHeight(Ui.dp(this, 44));
         send.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
@@ -2726,7 +2773,7 @@ public class MainActivity extends Activity {
             if (answer || !hidden.isEmpty()) {
                 SpannableString marked = new SpannableString(said);
                 if (answer) {
-                    marked.setSpan(new android.text.style.ForegroundColorSpan(Ui.BLUE), 0, end,
+                    marked.setSpan(new android.text.style.ForegroundColorSpan(Ui.ACCENT), 0, end,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
                 for (Inline.Link l : hidden) clickable(marked, l.start, l.end, () -> openHidden(l.url));
@@ -2761,7 +2808,7 @@ public class MainActivity extends Activity {
                 .setItems(items.toArray(new String[0]), (dialog, i) -> {
                     if (items.get(i).equals("نسخ")) {
                         ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
-                                .setPrimaryClip(ClipData.newPlainText("خيط", Inline.plain(str(c, "text"))));
+                                .setPrimaryClip(ClipData.newPlainText("Goloc", Inline.plain(str(c, "text"))));
                         Ui.toast(this, "نُسخ");
                     } else if (items.get(i).equals("إبلاغ")) report(postId, author, c.getId());
                     else if (items.get(i).equals("حظر الكاتب")) block(author);
@@ -2975,7 +3022,7 @@ public class MainActivity extends Activity {
     private void library(String id) {
         int s = clear();
         heading.setText("المكتبة");
-        loading(db.collection("libraries").document(id).get(), body).addOnSuccessListener(d -> {
+        loading(db.collection("libraries").document(id).get(), body, Skeleton.HEADER).addOnSuccessListener(d -> {
             if (s != screen) return;
             if (!d.exists()) {
                 body.addView(Ui.text(this, "المكتبة محذوفة", 16, false));
@@ -2990,7 +3037,7 @@ public class MainActivity extends Activity {
                 if (mine) members(id);
                 else people(db.collection("memberships").whereEqualTo("libraryId", id), "userName", "userId");
             });
-            Runnable share = () -> shareLink(ShareLinks.text("مكتبة «" + str(d, "name") + "» في خيط", "l", id));
+            Runnable share = () -> shareLink(ShareLinks.text("مكتبة «" + str(d, "name") + "» في Goloc", "l", id));
             LinearLayout actions = Ui.row(this);
             actions.setGravity(Gravity.CENTER_VERTICAL);
             body.addView(actions);
@@ -3024,7 +3071,7 @@ public class MainActivity extends Activity {
             LinearLayout info = Ui.card(this);
             if (!str(d, "about").isEmpty()) info.addView(Ui.text(this, str(d, "about"), 15, false));
             TextView by = Ui.text(this, "صاحبها: " + str(d, "ownerName"), 14, true);
-            by.setTextColor(Ui.BLUE);
+            by.setTextColor(Ui.ACCENT);
             by.setMinHeight(Ui.dp(this, 40));
             by.setGravity(Gravity.CENTER_VERTICAL);
             by.setOnClickListener(v -> open(() -> profile(owner)));
@@ -3052,7 +3099,7 @@ public class MainActivity extends Activity {
         DocumentReference mine = db.collection("libraries").document(libId).collection("stickers").document(uid);
         LinearLayout row = Ui.row(this);
         TextView add = Ui.text(this, "+", 28, false);
-        add.setTextColor(Ui.BLUE);
+        add.setTextColor(Ui.ACCENT);
         add.setGravity(Gravity.CENTER);
         add.setBackground(LibraryViews.round(this, Color.WHITE, 40));
         add.setContentDescription("ضع ملصقك على المكتبة");
@@ -3412,7 +3459,7 @@ public class MainActivity extends Activity {
     private void profile(String id) {
         int s = clear();
         heading.setText("الملف الشخصي");
-        loading(db.collection("users").document(id).get(), body).addOnSuccessListener(d -> {
+        loading(db.collection("users").document(id).get(), body, Skeleton.HEADER).addOnSuccessListener(d -> {
             if (s != screen || !d.exists()) return;
             boolean me = id.equals(uid);
 
@@ -3456,8 +3503,8 @@ public class MainActivity extends Activity {
                     v -> Badges.manage(this, "u_" + id, str(d, "name"), this::refresh)));
             if (!str(d, "domain").isEmpty()) {
                 TextView domain = Ui.label(this, "✦ " + str(d, "domain"), 12, true);
-                domain.setTextColor(Ui.BLUE);
-                domain.setBackground(pill(Color.rgb(232, 240, 253)));
+                domain.setTextColor(Ui.ACCENT);
+                domain.setBackground(pill(Color.rgb(255, 243, 204)));
                 domain.setPadding(Ui.dp(this, 12), Ui.dp(this, 3), Ui.dp(this, 12), Ui.dp(this, 3));
                 LinearLayout.LayoutParams chip = new LinearLayout.LayoutParams(-2, -2);
                 chip.gravity = Gravity.CENTER_HORIZONTAL;
@@ -3490,11 +3537,11 @@ public class MainActivity extends Activity {
                 // A short plain strip; the whole text and its choices are in the sheet it opens.
                 LinearLayout about = Ui.row(this);
                 about.setGravity(Gravity.CENTER_VERTICAL);
-                about.setBackground(rounded(Color.rgb(244, 246, 250), 12));
+                about.setBackground(rounded(Color.rgb(250, 246, 234), 12));
                 about.setPadding(Ui.dp(this, 14), Ui.dp(this, 6), Ui.dp(this, 14), Ui.dp(this, 6));
                 LinearLayout inside = Ui.column(this);
                 TextView caption = Ui.text(this, me ? "نبذة عني" : "نبذة", 12, true);
-                caption.setTextColor(Ui.BLUE);
+                caption.setTextColor(Ui.ACCENT);
                 inside.addView(caption);
                 TextView summary = Ui.label(this, bio.isEmpty()
                         ? android.text.TextUtils.join("  ·  ", facts) : bio, 13, false);
@@ -3513,7 +3560,7 @@ public class MainActivity extends Activity {
             identity.addView(words);
             body.addView(identity);
 
-            StringBuilder card = new StringBuilder(ShareLinks.text(str(d, "name") + " في خيط", "u", id));
+            StringBuilder card = new StringBuilder(ShareLinks.text(str(d, "name") + " في Goloc", "u", id));
             for (Map<?, ?> l : linksOf(d)) {
                 String address = String.valueOf(l.get("url"));
                 if (!LinkPreview.domain(address).isEmpty()) card.append("\n").append(address);
@@ -3585,11 +3632,11 @@ public class MainActivity extends Activity {
     /** A flat fill that still ripples when pressed. */
     private android.graphics.drawable.Drawable flat(int color) {
         return new android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(0x1F1565C0), rounded(color, 12), null);
+                android.content.res.ColorStateList.valueOf(0x1F8A6100), rounded(color, 12), null);
     }
 
     private Button soft(Button b) {
-        b.setBackground(flat(Color.rgb(232, 240, 253)));
+        b.setBackground(flat(Color.rgb(255, 243, 204)));
         b.setStateListAnimator(null);
         return b;
     }
@@ -3619,7 +3666,7 @@ public class MainActivity extends Activity {
         if (!bio.isEmpty()) page.addView(Ui.text(this, bio, 16, false));
         for (String fact : facts) {
             TextView line = Ui.label(this, fact, 14, false);
-            line.setTextColor(Color.rgb(96, 110, 135));
+            line.setTextColor(Color.rgb(117, 107, 88));
             line.setPadding(0, Ui.dp(this, 8), 0, 0);
             page.addView(line);
         }
@@ -3704,10 +3751,10 @@ public class MainActivity extends Activity {
             words.setPadding(0, 0, 0, 0);
             words.setMinimumWidth(0);
             TextView title = oneLine(Ui.text(this, label, 11, true), android.text.TextUtils.TruncateAt.END);
-            title.setTextColor(Color.rgb(25, 30, 40));
+            title.setTextColor(Color.rgb(31, 27, 22));
             // The real site stays visible; a long one is cut at the start so its true ending shows.
             TextView site = oneLine(Ui.text(this, host.startsWith("www.") ? host.substring(4) : host, 9, false), android.text.TextUtils.TruncateAt.START);
-            site.setTextColor(Color.rgb(96, 110, 135));
+            site.setTextColor(Color.rgb(117, 107, 88));
             for (TextView line : new TextView[]{title, site}) {
                 line.setPadding(0, 0, 0, 0);
                 words.addView(line, new LinearLayout.LayoutParams(-1, -2));
@@ -3755,7 +3802,7 @@ public class MainActivity extends Activity {
             title.setEllipsize(android.text.TextUtils.TruncateAt.END);
             words.addView(title);
             TextView count = Ui.text(this, "المنضمون: " + num(d, "members"), 12, false);
-            count.setTextColor(Color.rgb(96, 110, 135));
+            count.setTextColor(Color.rgb(117, 107, 88));
             words.addView(count);
             book.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
 
@@ -3889,11 +3936,11 @@ public class MainActivity extends Activity {
     private void showTab(int chosen, TextView[] tabs, LinearLayout content, String id,
                          List<DocumentSnapshot> libs) {
         for (int i = 0; i < tabs.length; i++) {
-            tabs[i].setTextColor(i == chosen ? Ui.BLUE : Color.rgb(96, 110, 135));
+            tabs[i].setTextColor(i == chosen ? Ui.ACCENT : Color.rgb(117, 107, 88));
             android.graphics.drawable.LayerDrawable line = null;
             if (i == chosen) {
                 line = new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{
-                        new android.graphics.drawable.ColorDrawable(Ui.BLUE)});
+                        new android.graphics.drawable.ColorDrawable(Ui.ACCENT)});
                 line.setLayerGravity(0, Gravity.BOTTOM);
                 line.setLayerHeight(0, Ui.dp(this, 3));
             }
@@ -3943,7 +3990,7 @@ public class MainActivity extends Activity {
         items.add("حجم خط القراءة");
         items.add("الكلمات المكتومة");
         items.add("إحصاءات كتابتي");
-        items.add("قوانين خيط");
+        items.add("قوانين Goloc");
         if (admin) items.add("لوحة المسؤول");
         items.add("تبديل الحساب");
         items.add("تسجيل الخروج");
@@ -3983,7 +4030,7 @@ public class MainActivity extends Activity {
                         refresh();
                     }).show();
                     break;
-                case "قوانين خيط":
+                case "قوانين Goloc":
                     new AlertDialog.Builder(this).setTitle("القوانين").setMessage(RULES)
                             .setPositiveButton("حسناً", null).show();
                     break;
@@ -4110,7 +4157,7 @@ public class MainActivity extends Activity {
 
         android.graphics.drawable.GradientDrawable ring = new android.graphics.drawable.GradientDrawable();
         ring.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-        ring.setColor(Ui.BLUE);
+        ring.setColor(Ui.YELLOW);
         ring.setStroke(Ui.dp(this, 2), android.graphics.Color.WHITE);
         FrameLayout badge = new FrameLayout(this);
         badge.setBackground(ring);
@@ -4118,7 +4165,7 @@ public class MainActivity extends Activity {
         // The first letter stands in for a library without a picture.
         TextView letter = new TextView(this);
         letter.setText(libName.isEmpty() ? "" : libName.substring(0, Character.charCount(libName.codePointAt(0))));
-        letter.setTextColor(android.graphics.Color.WHITE);
+        letter.setTextColor(Ui.INK);
         letter.setTextSize(11);
         letter.setGravity(Gravity.CENTER);
         badge.addView(letter, new FrameLayout.LayoutParams(-1, -1));
