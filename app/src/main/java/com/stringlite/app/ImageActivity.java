@@ -40,7 +40,7 @@ public class ImageActivity extends Activity {
     private static final int PICK_BG = 1, PICK_LOGO = 2;
     private static final String[] FONTS = {"amiri", "cairo", "ruqaa", "kufi"};
     private static final int[] COLORS = {Color.WHITE, Color.BLACK, 0xFFFFD54F, 0xFF90CAF9, 0xFFEF9A9A, 0xFFA5D6A7};
-    private static final int[] BACKS = {0xFF0D47A1, 0xFF111111, 0xFFF5EBD8, 0xFF1B5E20, 0xFF4A148C, 0xFFFFFFFF};
+    private static final int[] BACKS = {0xFF6E4D00, 0xFF111111, 0xFFF5EBD8, 0xFF1B5E20, 0xFF4A148C, 0xFFFFFFFF};
 
     private final Typeface[] faces = new Typeface[FONTS.length];
     private EditText text, ad;
@@ -125,7 +125,7 @@ public class ImageActivity extends Activity {
         page.addView(adLabel);
 
         page.addView(Ui.button(this, "حفظ في المعرض", v -> {
-            if (save() != null) Ui.toast(this, "حُفظت في Pictures/Khayt");
+            if (save() != null) Ui.toast(this, "حُفظت في Pictures/Goloc");
         }));
         page.addView(Ui.button(this, "مشاركة", v -> share()));
 
@@ -279,7 +279,7 @@ public class ImageActivity extends Activity {
         String sign = "";
         if (mark.getSelectedItemPosition() == 1) sign = account;
         if (mark.getSelectedItemPosition() == 2) sign = library;
-        if (!sign.isEmpty()) c.drawText("— " + sign + " · خيط", w / 2f, h - (hasAd ? 140 : 45), small);
+        if (!sign.isEmpty()) c.drawText("— " + sign + " · Goloc", w / 2f, h - (hasAd ? 140 : 45), small);
         if (hasAd) drawAd(c, w, h);
         return out;
     }
@@ -332,7 +332,7 @@ public class ImageActivity extends Activity {
         ContentValues v = new ContentValues();
         v.put(MediaStore.Images.Media.DISPLAY_NAME, "khayt_" + System.currentTimeMillis() + ".png");
         v.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
-        v.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Khayt");
+        v.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Goloc");
         Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
         if (uri == null) {
             Ui.toast(this, "تعذر الحفظ");
