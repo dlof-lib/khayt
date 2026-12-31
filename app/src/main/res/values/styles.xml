@@ -1,9 +1,10 @@
 <resources>
     <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:colorPrimary">#1565C0</item>
-        <item name="android:colorPrimaryDark">#0D47A1</item>
-        <item name="android:colorAccent">#1565C0</item>
-        <item name="android:statusBarColor">#0D47A1</item>
+        <item name="android:colorPrimary">#FFC92E</item>
+        <item name="android:colorPrimaryDark">#FFC92E</item>
+        <item name="android:colorAccent">#8A6100</item>
+        <item name="android:statusBarColor">#FFC92E</item>
+        <item name="android:windowLightStatusBar">true</item>
     </style>
     <style name="SplashTheme" parent="AppTheme">
         <item name="android:windowBackground">@drawable/splash</item>
