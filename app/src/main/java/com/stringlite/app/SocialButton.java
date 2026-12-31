@@ -88,17 +88,17 @@ final class SocialButton extends LinearLayout {
     private void draw(State next) {
         state = next;
         Activity a = (Activity) getContext();
-        int fill = Color.WHITE, ink = 0xFF0D47A1, edge = 0xFFC8D5E8;
+        int fill = Color.WHITE, ink = 0xFF6E4D00, edge = 0xFFEDE4CC;
         String words = "";
         int shape = Mark.NONE;
         if (next == State.OFF) {
-            fill = edge = Ui.BLUE;
-            ink = Color.WHITE;
+            fill = edge = Ui.YELLOW;
+            ink = Ui.INK;
             words = off;
             shape = Mark.PLUS;
         } else if (next == State.ON) {
-            fill = 0xFFE8F0FD;
-            edge = 0xFFC5D9F6;
+            fill = 0xFFFFF3CC;
+            edge = 0xFFF2DC8E;
             words = on;
             shape = Mark.CHECK;
         } else if (next == State.WAITING) {
@@ -110,15 +110,15 @@ final class SocialButton extends LinearLayout {
         } else if (next == State.RETRY) {
             words = "إعادة المحاولة";
         } else {
-            fill = edge = 0xFFEFF2F7;
-            ink = 0xFF5E6E88;
+            fill = edge = 0xFFF3F0E8;
+            ink = 0xFF756B58;
         }
         boolean spin = busy || next == State.LOADING;
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(fill);
         bg.setCornerRadius(Ui.dp(a, 12));
         bg.setStroke(Ui.dp(a, 1), edge);
-        int ripple = next == State.OFF ? 0x40FFFFFF : 0x221565C0;
+        int ripple = next == State.OFF ? 0x401F1B16 : 0x228A6100;
         setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), bg, null));
         label.setText(words);
         label.setTextColor(ink);
