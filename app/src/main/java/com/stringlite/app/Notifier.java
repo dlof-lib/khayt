@@ -12,6 +12,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.net.Uri;
 import android.os.Build;
 
@@ -40,7 +46,8 @@ import java.util.concurrent.TimeoutException;
  */
 final class Notifier {
     private static final int JOB = 41, KEPT = 50;
-    private static final String SOCIAL = "social", POSTS = "posts";
+    private static final String SOCIAL = "social_pop", POSTS = "posts",
+            MENTIONS = "mentions_chirp", QUIET = "quiet";
 
     static SharedPreferences settings(Context c) {
         return c.getSharedPreferences("notices", Context.MODE_PRIVATE);
@@ -105,6 +112,7 @@ final class Notifier {
 
     private static final class Event {
         final String key, text, link, channel;
+        String who = ""; // the account behind the notice, when there is one
 
         Event(String key, String text, String link, String channel) {
             this.key = key;
@@ -192,6 +200,7 @@ final class Notifier {
                 if (!first && !requests.contains(key)) {
                     events.add(new Event(key, r.getString("userName") + " يطلب الانضمام إلى «"
                             + l.getString("name") + "»", "khayt://l/" + l.getId(), SOCIAL));
+                    events.get(events.size() - 1).who = r.getId();
                 }
             }
         }
@@ -200,10 +209,12 @@ final class Notifier {
         // New posts from the accounts I follow and the libraries I joined.
         if (settings(c).getBoolean("posts", true)) newPosts(c, db, uid, seen, next, first, events);
 
+        mentions(db, uid, seen, next, first, events);
+
         next.putLong("at", System.currentTimeMillis());
         record(seen, next, events);
         next.apply();
-        for (Event e : events) show(c, slot, uid, e);
+        show(c, db, slot, uid, events);
     }
 
     private static void newPosts(Context c, FirebaseFirestore db, String uid, SharedPreferences seen,
@@ -247,7 +258,34 @@ final class Notifier {
             events.add(new Event(p.getId(), "منشور جديد من " + p.getString("authorName") + " في «"
                     + p.getString("libraryName") + "»" + (t == null || t.isEmpty() ? "" : ": " + t),
                     "khayt://p/" + p.getId(), POSTS));
+            events.get(events.size() - 1).who = String.valueOf(p.getString("authorId"));
             if (++shown == 5) break;
+        }
+    }
+
+    /** Those who named me in a post or a comment since the last look. */
+    private static void mentions(FirebaseFirestore db, String uid, SharedPreferences seen,
+                                 SharedPreferences.Editor next, boolean first, List<Event> events)
+            throws InterruptedException, TimeoutException {
+        try {
+            long last = seen.getLong("mentionAt", 0), newest = last;
+            Set<String> blocked = new HashSet<>();
+            for (DocumentSnapshot d : get(db.collection("users").document(uid).collection("blocked").get())) {
+                blocked.add(d.getId());
+            }
+            for (DocumentSnapshot d : get(db.collection("users").document(uid).collection("mentions")
+                    .orderBy("createdAt", Query.Direction.DESCENDING).limit(20).get(Source.SERVER))) {
+                java.util.Date at = d.getDate("createdAt");
+                if (at == null || at.getTime() <= last) continue;
+                newest = Math.max(newest, at.getTime());
+                if (first || blocked.contains(d.getString("from"))) continue;
+                events.add(new Event("at" + d.getId(), "أشار إليك " + d.getString("fromName"),
+                        "khayt://p/" + d.getString("postId"), MENTIONS));
+                events.get(events.size() - 1).who = String.valueOf(d.getString("from"));
+            }
+            next.putLong("mentionAt", newest);
+        } catch (ExecutionException e) {
+            // Refused (rules not yet published) or offline: the other notices still arrive.
         }
     }
 
@@ -257,36 +295,126 @@ final class Notifier {
         if (events.isEmpty()) return;
         JSONArray all = new JSONArray(), old = new JSONArray(seen.getString("log", "[]"));
         long now = System.currentTimeMillis();
-        for (Event e : events) all.put(new JSONObject().put("text", e.text).put("link", e.link).put("at", now));
+        for (Event e : events) all.put(new JSONObject().put("text", e.text).put("link", e.link).put("at", now)
+                .put("who", e.who).put("kind", kind(e)));
         for (int i = 0; i < old.length() && all.length() < KEPT; i++) all.put(old.get(i));
         next.putString("log", all.toString());
         next.putInt("unread", Math.min(KEPT, seen.getInt("unread", 0) + events.size()));
     }
 
-    private static void show(Context c, int slot, String uid, Event e) {
-        if (!allowed(c)) return;
+    private static int kind(Event e) {
+        if (e.channel.equals(MENTIONS)) return NoticePlan.MENTION;
+        if (e.channel.equals(POSTS)) return NoticePlan.POST;
+        return e.text.contains("يطلب الانضمام") ? NoticePlan.REQUEST : NoticePlan.SOCIAL;
+    }
+
+    private static void channel(NotificationManager manager, String id, String name, int importance) {
+        NotificationChannel channel = new NotificationChannel(id, name, importance);
+        if (importance >= NotificationManager.IMPORTANCE_DEFAULT) {
+            channel.setSound(Uri.parse("android.resource://com.stringlite.app/raw/" + (id.equals(MENTIONS) ? "khayt_chirp" : "khayt_pop")),
+                    new android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build());
+        }
+        manager.createNotificationChannel(channel);
+    }
+
+    /** Shows one look's notices as a group: the most urgent on top, at most two with a sound. */
+    private static void show(Context c, FirebaseFirestore db, int slot, String uid, List<Event> events)
+            throws InterruptedException {
+        if (!allowed(c) || events.isEmpty()) return;
         NotificationManager manager = c.getSystemService(NotificationManager.class);
-        manager.createNotificationChannel(new NotificationChannel(SOCIAL, "التفاعل معك",
-                NotificationManager.IMPORTANCE_DEFAULT));
-        manager.createNotificationChannel(new NotificationChannel(POSTS, "منشورات من تتابعهم",
-                NotificationManager.IMPORTANCE_LOW));
+        manager.deleteNotificationChannel("social"); // the channels from before the tone
+        manager.deleteNotificationChannel("mentions");
+        manager.deleteNotificationChannel("social_tone");
+        manager.deleteNotificationChannel("mentions_tone");
+        channel(manager, MENTIONS, "الإشارات إليك", NotificationManager.IMPORTANCE_HIGH);
+        channel(manager, SOCIAL, "التفاعل معك", NotificationManager.IMPORTANCE_DEFAULT);
+        channel(manager, POSTS, "منشورات من تتابعهم", NotificationManager.IMPORTANCE_LOW);
+        channel(manager, QUIET, "إشعارات صامتة", NotificationManager.IMPORTANCE_LOW);
+        int[] kinds = new int[events.size()];
+        for (int i = 0; i < kinds.length; i++) kinds[i] = kind(events.get(i));
+        int[] plan = NoticePlan.plan(kinds, java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),
+                settings(c).getInt("quietFrom", 0), settings(c).getInt("quietTo", 0), 2);
+        // The last one posted sits on top, so the most urgent goes last.
+        for (int i = plan.length - 1; i >= 0; i--) {
+            Event e = events.get(plan[i] / 2);
+            boolean loud = plan[i] % 2 == 1;
+            int id = (uid + e.key).hashCode();
+            Notification.Builder b = builder(c, slot, uid, loud ? e.channel : QUIET, e.link, id)
+                    .setContentText(e.text)
+                    .setStyle(new Notification.BigTextStyle().bigText(e.text));
+            dress(db, b, e, kinds[plan[i] / 2]);
+            manager.notify(uid, id, b.build());
+        }
+        if (events.size() > 1) {
+            int id = (uid + "group").hashCode();
+            manager.notify(uid, id, builder(c, slot, uid, QUIET, "khayt://u/" + uid, id)
+                    .setContentText("إشعارات جديدة: " + events.size())
+                    .setGroupSummary(true)
+                    .build());
+        }
+    }
+
+    /** Title and colour by kind, the person's face, and the post's picture when it has one. */
+    private static void dress(FirebaseFirestore db, Notification.Builder b, Event e, int kind)
+            throws InterruptedException {
+        String[] titles = {"إشارة إليك", "طلب انضمام", "تفاعل جديد", "منشور جديد"};
+        int[] colours = {0xFF1565C0, 0xFF00796B, 0xFFC62828, 0xFF5E35B1};
+        b.setContentTitle(titles[kind]).setColor(colours[kind]).setShowWhen(true);
+        try {
+            if (!e.who.isEmpty()) {
+                Bitmap face = bitmap(get(db.collection("avatars").document(e.who).get()), "data");
+                if (face != null) b.setLargeIcon(circle(face));
+            }
+            if (e.link.startsWith("khayt://p/")) {
+                Bitmap picture = bitmap(get(db.collection("posts").document(e.link.substring(10)).get()), "linkImage");
+                if (picture != null) {
+                    b.setStyle(new Notification.BigPictureStyle().bigPicture(picture).setSummaryText(e.text));
+                }
+            }
+        } catch (ExecutionException | TimeoutException | RuntimeException problem) {
+            // The words alone are still a notice.
+        }
+    }
+
+    private static Bitmap bitmap(DocumentSnapshot d, String field) {
+        com.google.firebase.firestore.Blob blob = d.getBlob(field);
+        if (blob == null) return null;
+        byte[] bytes = blob.toBytes();
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+    }
+
+    private static Bitmap circle(Bitmap source) {
+        int side = Math.min(source.getWidth(), source.getHeight());
+        Bitmap out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(out);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        canvas.drawCircle(side / 2f, side / 2f, side / 2f, paint);
+        paint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
+        canvas.drawBitmap(source, (side - source.getWidth()) / 2f, (side - source.getHeight()) / 2f, paint);
+        return out;
+    }
+
+    private static Notification.Builder builder(Context c, int slot, String uid, String channel,
+                                                String link, int id) {
         Intent open = new Intent(c, MainActivity.class).setAction(Intent.ACTION_VIEW)
-                .setData(Uri.parse(e.link)).putExtra("slot", slot)
+                .setData(Uri.parse(link)).putExtra("slot", slot)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        int id = (uid + e.key).hashCode();
         PendingIntent tap = PendingIntent.getActivity(c, id, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder b = new Notification.Builder(c, e.channel)
+        Notification.Builder b = new Notification.Builder(c, channel)
                 .setSmallIcon(R.drawable.ic_stat)
                 .setColor(0xFF1565C0)
                 .setContentTitle("خيط")
-                .setContentText(e.text)
-                .setStyle(new Notification.BigTextStyle().bigText(e.text))
                 .setContentIntent(tap)
+                .setGroup(uid)
+                .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
                 .setAutoCancel(true);
         // With several accounts, say which one this is for.
         if (Accounts.saved().size() > 1) b.setSubText(Accounts.label(slot).split("\n")[0]);
-        manager.notify(uid, id, b.build());
+        return b;
     }
 
     static int unread(Context c, String uid) {
