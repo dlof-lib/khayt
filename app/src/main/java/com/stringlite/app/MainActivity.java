@@ -643,9 +643,111 @@ public class MainActivity extends Activity {
         requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 1);
     }
 
+    private void hear(int sound) {
+        android.media.MediaPlayer player = android.media.MediaPlayer.create(this, sound);
+        if (player == null) return;
+        player.setOnCompletionListener(android.media.MediaPlayer::release);
+        player.start();
+    }
+
+    private boolean noticeSettingsOpen, onlyMentions;
+
     private void notices() {
         int s = clear();
         heading.setText("الإشعارات");
+        body.addView(choices(new String[]{"الكل", "الإشارات"}, onlyMentions ? 1 : 0, i -> {
+            onlyMentions = i == 1;
+            refresh();
+        }));
+        body.addView(Ui.button(this, noticeSettingsOpen ? "⚙ إخفاء الإعدادات" : "⚙ إعدادات الإشعارات", v -> {
+            noticeSettingsOpen = !noticeSettingsOpen;
+            refresh();
+        }));
+        if (noticeSettingsOpen) noticeSettings(s);
+        int unread = Notifier.unread(this, uid); // read() clears it
+        org.json.JSONArray log = Notifier.read(this, uid);
+        int shown = 0;
+        String section = "";
+        for (int i = 0; i < log.length(); i++) {
+            org.json.JSONObject n = log.optJSONObject(i);
+            if (n == null || (onlyMentions && n.optInt("kind", NoticePlan.SOCIAL) != NoticePlan.MENTION)) continue;
+            String part = i < unread ? "جديد" : "سابقاً";
+            if (!part.equals(section)) {
+                section = part;
+                body.addView(Ui.text(this, part, 17, true));
+            }
+            body.addView(noticeRow(n, i < unread));
+            shown++;
+        }
+        if (shown == 0) body.addView(Ui.text(this, onlyMentions ? "لم يشر إليك أحد بعد" : "لا جديد بعد", 15, false));
+    }
+
+    /** The face with a small mark of the kind, the words and time, and the post's picture. */
+    private View noticeRow(org.json.JSONObject n, boolean fresh) {
+        int kind = n.optInt("kind", NoticePlan.SOCIAL);
+        String who = n.optString("who"), link = n.optString("link"), words = n.optString("text");
+        LinearLayout card = Ui.card(this);
+        if (fresh) card.setBackground(bubble(0xFFE7F0FD, 18));
+        LinearLayout row = Ui.row(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        FrameLayout face = new FrameLayout(this);
+        View picture;
+        if (who.isEmpty()) {
+            ImageView app = new ImageView(this);
+            app.setImageResource(R.drawable.ic_app);
+            picture = app;
+        } else {
+            picture = avatar(who, 50);
+        }
+        face.addView(picture, new FrameLayout.LayoutParams(Ui.dp(this, 50), Ui.dp(this, 50)));
+        String[] marks = {"@", "+", "♥", "✎"};
+        int[] colours = {0xFF1565C0, 0xFF00796B, 0xFFC62828, 0xFF5E35B1};
+        int k = Math.max(0, Math.min(3, kind));
+        TextView mark = Ui.text(this, marks[k], 11, true);
+        mark.setTextColor(0xFFFFFFFF);
+        mark.setGravity(Gravity.CENTER);
+        mark.setPadding(0, 0, 0, 0);
+        mark.setBackground(bubble(colours[k], 11));
+        face.addView(mark, new FrameLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22),
+                Gravity.BOTTOM | Gravity.END));
+        row.addView(face, new LinearLayout.LayoutParams(Ui.dp(this, 56), Ui.dp(this, 54)));
+
+        LinearLayout column = Ui.column(this);
+        column.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+        TextView text = Ui.text(this, words, 15, fresh);
+        text.setMaxLines(3);
+        text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        column.addView(text);
+        TextView when = Ui.text(this, ago(new Date(n.optLong("at"))).replace(" · ", ""), 12, false);
+        when.setTextColor(fresh ? Ui.BLUE : PostStyle.MUTED);
+        column.addView(when);
+        row.addView(column, new LinearLayout.LayoutParams(0, -2, 1));
+
+        if (link.startsWith("khayt://p/")) {
+            ImageView thumb = new ImageView(this);
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            thumb.setBackground(bubble(0xFFDCE4F0, 12));
+            thumb.setClipToOutline(true);
+            thumb.setVisibility(View.GONE);
+            row.addView(thumb, new LinearLayout.LayoutParams(Ui.dp(this, 76), Ui.dp(this, 56)));
+            db.collection("posts").document(link.substring(10)).get().addOnSuccessListener(p -> {
+                Blob blob = p.getBlob("linkImage");
+                if (blob == null) return;
+                byte[] bytes = blob.toBytes();
+                thumb.setImageBitmap(BitmapFactory.decodeByteArray(bytes, 0, bytes.length));
+                thumb.setVisibility(View.VISIBLE);
+            });
+        }
+        card.addView(row);
+        card.setOnClickListener(v -> {
+            inside = link;
+            openInside();
+        });
+        return card;
+    }
+
+    private void noticeSettings(int s) {
         int hours = Notifier.hours(this);
         if (!Notifier.allowed(this)) {
             body.addView(Ui.text(this, "إشعارات الهاتف غير مسموحة لخيط", 14, false));
@@ -670,6 +772,15 @@ public class MainActivity extends Activity {
         posts.setChecked(Notifier.settings(this).getBoolean("posts", true));
         posts.setOnCheckedChangeListener((v, on) -> Notifier.settings(this).edit().putBoolean("posts", on).apply());
         body.addView(posts);
+        body.addView(Ui.text(this, "ساعات الهدوء (تصل الإشعارات دون صوت)", 14, false));
+        int[][] hush = {{0, 0}, {23, 7}, {22, 8}};
+        int from = Notifier.settings(this).getInt("quietFrom", 0);
+        body.addView(choices(new String[]{"بدون", "11م - 7ص", "10م - 8ص"}, from == 23 ? 1 : from == 22 ? 2 : 0, i -> {
+            Notifier.settings(this).edit().putInt("quietFrom", hush[i][0]).putInt("quietTo", hush[i][1]).apply();
+            refresh();
+        }));
+        body.addView(Ui.button(this, "♪ نغمة التفاعل", v -> hear(R.raw.khayt_pop)));
+        body.addView(Ui.button(this, "♪ نغمة الإشارة", v -> hear(R.raw.khayt_chirp)));
         body.addView(Ui.primary(this, "تحقق الآن", v -> {
             v.setEnabled(false);
             android.content.Context app = getApplicationContext();
@@ -680,21 +791,6 @@ public class MainActivity extends Activity {
                 });
             }).start();
         }));
-        org.json.JSONArray log = Notifier.read(this, uid);
-        if (log.length() == 0) body.addView(Ui.text(this, "لا جديد بعد", 15, false));
-        for (int i = 0; i < log.length(); i++) {
-            org.json.JSONObject n = log.optJSONObject(i);
-            if (n == null) continue;
-            LinearLayout card = Ui.card(this);
-            card.addView(Ui.text(this, n.optString("text"), 15, false));
-            card.addView(Ui.text(this, ago(new Date(n.optLong("at"))), 12, false));
-            String link = n.optString("link");
-            card.setOnClickListener(v -> {
-                inside = link;
-                openInside();
-            });
-            body.addView(card);
-        }
     }
 
     private void home() {
@@ -1380,7 +1476,7 @@ public class MainActivity extends Activity {
 
         String link = str(d, "link");
         if (!LinkPreview.domain(link).isEmpty()) card.addView(linkCard(d, link, love));
-        java.util.regex.Matcher in = Links.INSIDE.matcher(text);
+        java.util.regex.Matcher in = Links.INSIDE.matcher(Mentions.without(text));
         java.util.Set<String> seen = new java.util.HashSet<>();
         while (seen.size() < 2 && in.find()) {
             if (seen.add(in.group())) card.addView(insideCard(in.group(1), in.group(2)));
@@ -1718,6 +1814,10 @@ public class MainActivity extends Activity {
                     // No picture: the coloured strip stands in.
                 }
             }
+            Model3d model = Model3d.of(url);
+            if (model != null && title.isEmpty()) {
+                title = model.name.length() > 150 ? model.name.substring(0, 149) + "…" : model.name;
+            }
             String foundTitle = title;
             byte[] foundImage = image;
             runOnUiThread(() -> {
@@ -1803,7 +1903,9 @@ public class MainActivity extends Activity {
         Blob picture = d.getBlob("linkImage");
         String domain = LinkPreview.domain(url);
         String name = Links.siteName(domain).isEmpty() ? Downloads.label(url) : Links.siteName(domain);
-        String media = Media.kind(url);
+        boolean model = Model3d.of(url) != null;
+        if (model && name.isEmpty()) name = "مجسم 3D";
+        String media = model ? "◈ مجسم ثلاثي الأبعاد · اضغط لعرضه وتدويره" : Media.kind(url);
         int colour = siteColor(domain);
         // A picture keeps its shape; a known site without one still gets a face of its own.
         View face = null;
@@ -1901,6 +2003,10 @@ public class MainActivity extends Activity {
                 })
                 .setNeutralButton("نسخ", (x, w) -> copyLink(url))
                 .setNegativeButton("مشاركة", (x, w) -> shareLink(url));
+        if (Model3d.of(url) != null) {
+            ask.setPositiveButton(warning.isEmpty() ? "عرض 3D" : "عرض رغم التنبيه",
+                    (x, w) -> ModelActivity.open(this, url));
+        }
         if (Downloads.canSave(url) && warning.isEmpty()) {
             ask.setPositiveButton("تنزيل", (x, w) -> Downloads.save(this, url));
         }
@@ -2049,6 +2155,42 @@ public class MainActivity extends Activity {
         }, from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
+    /** Asks for the address of a model, checks it, and puts it in the post. */
+    private void addModel(EditText text) {
+        EditText address = Ui.input(this, "https://…", false);
+        address.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        address.setTextDirection(View.TEXT_DIRECTION_LTR);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("مجسم 3D من رابط")
+                .setMessage("رابط مباشر لملف GLB أو GLTF أو STL أو OBJ، أو رابط مجسم في Sketchfab")
+                .setView(address)
+                .setPositiveButton("إضافة", null)
+                .setNeutralButton("معاينة", null)
+                .setNegativeButton("إلغاء", null)
+                .show();
+        java.util.function.Supplier<String> checked = () -> {
+            String url = Links.clean(val(address));
+            if (Model3d.of(url) != null) return url;
+            address.setError("هذا ليس رابط مجسم مدعوم");
+            return "";
+        };
+        // Set after showing, so a wrong address keeps the dialog open.
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            String url = checked.get();
+            if (!url.isEmpty()) openLink(url);
+        });
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String url = checked.get();
+            if (url.isEmpty()) return;
+            // First in the text, so that this model is the one the post's card shows.
+            String before = text.getText().toString();
+            text.setText(before.isEmpty() ? url : url + "\n" + before);
+            text.setSelection(text.length());
+            dialog.dismiss();
+        });
+    }
+
     /** Shows the card while writing. The author may remove it before publishing. */
     private void livePreview(EditText text, LinearLayout slot, Map<String, Object> card, String[] state) {
         int s = screen;
@@ -2166,6 +2308,9 @@ public class MainActivity extends Activity {
             int[] frame = {quoteId == null ? draft.getInt("frame", 0) : 0};
             if (refill != null) frame[0] = Integer.parseInt(refill[2]);
             body.addView(ComposeTools.bar(this, title, text, frame));
+            body.addView(Ui.button(this, "◈ أضف مجسماً 3D من رابط", v -> addModel(text)));
+            body.addView(Ui.button(this, "@ أشر إلى شخص أو مكتبة",
+                    v -> MentionPicker.show(this, text, uid, blocked, 40000, -1)));
             LinearLayout slot = Ui.column(this);
             body.addView(slot);
             Map<String, Object> card = new HashMap<>();
@@ -2208,6 +2353,7 @@ public class MainActivity extends Activity {
                 shared = null;
             }
             livePreview(text, slot, card, state);
+            MentionPicker.watch(this, text, uid, blocked, 40000);
             if (quoteId != null) body.addView(quoteBox(quoteId));
             body.addView(Ui.text(this, "إطار المنشور", 14, true));
             body.addView(Frames.picker(this, frame, () -> {
@@ -2284,6 +2430,7 @@ public class MainActivity extends Activity {
                     db.collection("posts").document(id).set(m)
                             .addOnSuccessListener(r -> {
                                 publishBar.removeCallbacks(slow);
+                                tellMentioned(id, keptText);
                                 if (channel) {
                                     Telegram.publish(this, uid, telegramText((String) m.get("title"),
                                             Inline.spoken(Gz.unpack(((Blob) m.get("body")).toBytes())), myName));
@@ -2352,9 +2499,9 @@ public class MainActivity extends Activity {
                 String before = val(text), clean = Links.clean(url);
                 text.setText((before.isEmpty() ? "" : before + "\n") + (clean.isEmpty() ? url : clean));
                 text.setSelection(text.length());
-            }, () -> Places.pick(this, line -> {
+            }, () -> Places.pick(this, place -> {
                 String before = val(text);
-                text.setText(before.isEmpty() ? line : before + "\n" + line);
+                text.setText(before.isEmpty() ? place : before + "\n" + place);
                 text.setSelection(text.length());
             }, null), send);
             composer.setVisibility(View.VISIBLE);
@@ -2466,6 +2613,7 @@ public class MainActivity extends Activity {
             }
         });
         text.setText(prefs().getString("comment_" + postId, ""));
+        MentionPicker.watch(this, text, uid, blocked, 1000);
         ready.run();
         send.setOnClickListener(v -> {
             if (val(text).isEmpty() || sending[0]) return;
@@ -2502,6 +2650,20 @@ public class MainActivity extends Activity {
         return bg;
     }
 
+    /** Leaves a note for each mentioned account; their phone finds it at its next look. */
+    private void tellMentioned(String postId, String text) {
+        for (String other : Mentions.users(text)) {
+            if (other.equals(uid)) continue;
+            Map<String, Object> m = new HashMap<>();
+            m.put("from", uid);
+            m.put("fromName", myName);
+            m.put("postId", postId);
+            m.put("createdAt", FieldValue.serverTimestamp());
+            // A refusal (a block) is silent: the post or comment is already out.
+            db.collection("users").document(other).collection("mentions").document(uid + "_" + postId).set(m);
+        }
+    }
+
     /** The comment and the post's counter are written together. A sticker keeps its words as text. */
     private Task<Void> sendComment(DocumentReference post, String text, String sticker) {
         DocumentReference c = post.collection("comments").document();
@@ -2514,7 +2676,7 @@ public class MainActivity extends Activity {
         WriteBatch b = db.batch();
         b.set(c, m);
         b.update(post, "comments", FieldValue.increment(1), "lastComment", c.getId());
-        return b.commit();
+        return b.commit().addOnSuccessListener(r -> tellMentioned(post.getId(), text));
     }
 
     /** A comment: the picture, a rounded bubble with the name and the words, then time and reply. */
@@ -2547,15 +2709,29 @@ public class MainActivity extends Activity {
             words.addView(sticker, new LinearLayout.LayoutParams(Ui.dp(this, 120), Ui.dp(this, 120)));
         } else {
             String said = str(c, "text");
+            List<Inline.Link> hidden = new ArrayList<>();
+            String shown = Inline.parse(said, hidden);
+            // Only mentions are pressable in a comment; other hidden addresses stay written out.
+            if (!shown.equals(said) && Inline.parse(Mentions.without(said), new ArrayList<>())
+                    .equals(Mentions.without(said))) {
+                said = shown;
+            } else {
+                hidden.clear();
+            }
             TextView t = Ui.text(this, said, 15, false);
             t.setLineSpacing(0, 1.15f);
             // A reply starts "@name، ": the name is coloured.
             int end = said.startsWith("@") ? said.indexOf('،') : -1;
-            if (end > 0 && end <= 45) {
+            boolean answer = end > 0 && end <= 45;
+            if (answer || !hidden.isEmpty()) {
                 SpannableString marked = new SpannableString(said);
-                marked.setSpan(new android.text.style.ForegroundColorSpan(Ui.BLUE), 0, end,
-                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                if (answer) {
+                    marked.setSpan(new android.text.style.ForegroundColorSpan(Ui.BLUE), 0, end,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+                for (Inline.Link l : hidden) clickable(marked, l.start, l.end, () -> openHidden(l.url));
                 t.setText(marked);
+                if (!hidden.isEmpty()) t.setMovementMethod(LinkMovementMethod.getInstance());
             }
             words.addView(t);
         }
@@ -2585,7 +2761,7 @@ public class MainActivity extends Activity {
                 .setItems(items.toArray(new String[0]), (dialog, i) -> {
                     if (items.get(i).equals("نسخ")) {
                         ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
-                                .setPrimaryClip(ClipData.newPlainText("خيط", str(c, "text")));
+                                .setPrimaryClip(ClipData.newPlainText("خيط", Inline.plain(str(c, "text"))));
                         Ui.toast(this, "نُسخ");
                     } else if (items.get(i).equals("إبلاغ")) report(postId, author, c.getId());
                     else if (items.get(i).equals("حظر الكاتب")) block(author);
