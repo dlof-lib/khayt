@@ -74,7 +74,12 @@ final class Links {
 
     static String first(String text) {
         // Links into the app get their own card, not a web preview.
-        for (String u : all(text)) {
+        List<String> found = all(text);
+        // A 3D model takes the card even when another address comes before it.
+        for (String u : found) {
+            if (Model3d.of(u) != null) return u;
+        }
+        for (String u : found) {
             if (!INSIDE.matcher(u).lookingAt()) return u;
         }
         return "";
