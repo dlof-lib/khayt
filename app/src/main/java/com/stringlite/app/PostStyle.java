@@ -23,10 +23,10 @@ import android.widget.LinearLayout;
 
 /** The look of a post: full width like a photo feed, a short byline, and chat-like quotes and chips. */
 final class PostStyle {
-    static final int MUTED = 0xFF5E6E88;
+    static final int MUTED = 0xFF756B58;
     static final int PAGE_PADDING = 14;
-    private static final String POST = "post";
-    private static final int TINT = 0xFFF3F6FB, EDGE = 0xFFE3E9F3;
+    static final String POST = "post";
+    private static final int TINT = 0xFFFFFBF0, EDGE = 0xFFEDE4CC;
 
     /** Posts one under the other, reaching both edges of the screen. */
     static LinearLayout feed(Activity a) {
@@ -134,7 +134,7 @@ final class PostStyle {
     /** The capsule around one reaction. */
     static GradientDrawable chip(Activity a) {
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xFFE6F0FD);
+        bg.setColor(0xFFFFF3CC);
         bg.setCornerRadius(Ui.dp(a, 20));
         return bg;
     }
