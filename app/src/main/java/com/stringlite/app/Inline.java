@@ -47,7 +47,9 @@ final class Inline {
         StringBuffer out = new StringBuffer();
         while (m.find()) {
             String url = m.group(2);
-            String behind = url.startsWith("http") || url.startsWith("khayt") ? url
+            // A mention reads as the name alone.
+            String behind = url.startsWith("khayt") && m.group(1).startsWith("@") ? ""
+                    : url.startsWith("http") || url.startsWith("khayt") ? url
                     : url.startsWith("find:") ? "" : LinkKinds.value(url);
             m.appendReplacement(out, Matcher.quoteReplacement(
                     behind.isEmpty() ? m.group(1) : m.group(1) + " (" + behind + ")"));
