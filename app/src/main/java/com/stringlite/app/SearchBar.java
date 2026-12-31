@@ -31,7 +31,7 @@ final class SearchBar extends LinearLayout {
         setPadding(Ui.dp(a, 16), 0, Ui.dp(a, 4), 0);
         paper.setColor(0xFFFFFFFF);
         paper.setCornerRadius(Ui.dp(a, 26));
-        paper.setStroke(Ui.dp(a, 1), 0xFFD3DEEF);
+        paper.setStroke(Ui.dp(a, 1), 0xFFEDE4CC);
         setBackground(paper);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.setMargins(Ui.dp(a, 3), Ui.dp(a, 4), Ui.dp(a, 3), Ui.dp(a, 6));
@@ -39,7 +39,7 @@ final class SearchBar extends LinearLayout {
 
         ImageView glass = new ImageView(a);
         glass.setImageResource(R.drawable.ic_ui_search);
-        glass.setColorFilter(0xFF5E6E88);
+        glass.setColorFilter(0xFF756B58);
         addView(glass, new LinearLayout.LayoutParams(Ui.dp(a, 20), Ui.dp(a, 20)));
 
         input = new EditText(a);
@@ -49,8 +49,8 @@ final class SearchBar extends LinearLayout {
         input.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(60)});
         input.setHint(hint);
-        input.setHintTextColor(0xFF8794AB);
-        input.setTextColor(0xFF12233F);
+        input.setHintTextColor(0xFF968C78);
+        input.setTextColor(0xFF1F1B16);
         input.setTextSize(15);
         input.setPadding(Ui.dp(a, 10), Ui.dp(a, 8), Ui.dp(a, 10), Ui.dp(a, 8));
         input.setText(words);
@@ -58,7 +58,7 @@ final class SearchBar extends LinearLayout {
         addView(input, new LinearLayout.LayoutParams(0, -2, 1));
 
         cross = Ui.text(a, "✕", 16, false);
-        cross.setTextColor(0xFF5E6E88);
+        cross.setTextColor(0xFF756B58);
         cross.setGravity(Gravity.CENTER);
         cross.setContentDescription("مسح البحث");
         cross.setVisibility(words.isEmpty() ? INVISIBLE : VISIBLE);
@@ -89,7 +89,7 @@ final class SearchBar extends LinearLayout {
             submit.accept(input.getText().toString().trim());
             return true;
         });
-        input.setOnFocusChangeListener((v, on) -> paper.setStroke(Ui.dp(a, on ? 2 : 1), on ? Ui.BLUE : 0xFFD3DEEF));
+        input.setOnFocusChangeListener((v, on) -> paper.setStroke(Ui.dp(a, on ? 2 : 1), on ? Ui.ACCENT : 0xFFEDE4CC));
     }
 
     /** A bar that only opens the search page, for other screens. */
