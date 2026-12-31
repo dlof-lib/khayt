@@ -83,17 +83,17 @@ final class LibraryViews {
             view.addView(cover, new LinearLayout.LayoutParams(Ui.dp(a, 56), Ui.dp(a, 56)));
             LinearLayout words = Ui.column(a);
             words.setPadding(Ui.dp(a, 12), 0, Ui.dp(a, 12), 0);
-            name = line(a, title, 16, true, 0xFF12233F);
+            name = line(a, title, 16, true, 0xFF1F1B16);
             name.setCompoundDrawablePadding(Ui.dp(a, 4));
             detail = line(a, about, 13, false, PostStyle.MUTED);
             words.addView(name, new LinearLayout.LayoutParams(-2, -2));
             words.addView(detail);
             view.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-            TextView count = line(a, Art.Action.brief(members), 13, true, Ui.BLUE);
+            TextView count = line(a, Art.Action.brief(members), 13, true, Ui.ACCENT);
             count.setGravity(Gravity.CENTER);
             count.setMinWidth(Ui.dp(a, 32));
             count.setPadding(Ui.dp(a, 8), Ui.dp(a, 2), Ui.dp(a, 8), Ui.dp(a, 2));
-            count.setBackground(round(a, 0xFFE6F0FD, 20));
+            count.setBackground(round(a, 0xFFFFF3CC, 20));
             count.setContentDescription(members + " منضم");
             view.addView(count);
         }
@@ -110,7 +110,7 @@ final class LibraryViews {
             view.setPadding(Ui.dp(a, 4), Ui.dp(a, 4), Ui.dp(a, 4), Ui.dp(a, 8));
             cover = new Cover(a, id, title, 44, 16);
             view.addView(cover, new LinearLayout.LayoutParams(-1, Ui.dp(a, height)));
-            name = line(a, title, 15, true, 0xFF12233F);
+            name = line(a, title, 15, true, 0xFF1F1B16);
             name.setCompoundDrawablePadding(Ui.dp(a, 4));
             name.setPadding(Ui.dp(a, 6), Ui.dp(a, 6), Ui.dp(a, 6), 0);
             view.addView(name, new LinearLayout.LayoutParams(-2, -2));
@@ -127,12 +127,12 @@ final class LibraryViews {
             int n = i;
             LinearLayout cell = Ui.column(a);
             TextView t = Ui.text(a, names[i], 14, i == chosen);
-            t.setTextColor(i == chosen ? Ui.BLUE : PostStyle.MUTED);
+            t.setTextColor(i == chosen ? Ui.ACCENT : PostStyle.MUTED);
             t.setGravity(Gravity.CENTER);
             t.setMinHeight(Ui.dp(a, 44));
             cell.addView(t, new LinearLayout.LayoutParams(-1, -2));
             View under = new View(a);
-            under.setBackgroundColor(i == chosen ? Ui.BLUE : 0xFFE3E9F3);
+            under.setBackgroundColor(i == chosen ? Ui.ACCENT : 0xFFEDE4CC);
             cell.addView(under, new LinearLayout.LayoutParams(-1, Ui.dp(a, i == chosen ? 3 : 1)));
             cell.setOnClickListener(v -> pick.accept(n));
             cell.setSelected(i == chosen);
@@ -148,8 +148,8 @@ final class LibraryViews {
         for (int i = 0; i < names.length; i++) {
             int n = i;
             TextView t = Ui.text(a, names[i], 13, i == chosen);
-            t.setTextColor(i == chosen ? Color.WHITE : 0xFF12233F);
-            t.setBackground(round(a, i == chosen ? Ui.BLUE : Color.WHITE, 20));
+            t.setTextColor(i == chosen ? Ui.INK : 0xFF1F1B16);
+            t.setBackground(round(a, i == chosen ? Ui.YELLOW : Color.WHITE, 20));
             t.setGravity(Gravity.CENTER);
             t.setMinHeight(Ui.dp(a, 36));
             t.setPadding(Ui.dp(a, 16), 0, Ui.dp(a, 16), 0);
