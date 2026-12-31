@@ -29,7 +29,7 @@ final class Phone {
             "قطر +974", "البحرين +973", "عُمان +968", "الأردن +962", "سوريا +963", "لبنان +961",
             "فلسطين +970", "اليمن +967", "مصر +20", "السودان +249", "ليبيا +218", "تونس +216",
             "الجزائر +213", "المغرب +212", "موريتانيا +222", "تركيا +90", "بريطانيا +44", "أمريكا وكندا +1"};
-    private static final String[] WHO = {"أنا فقط", "الحسابات التي أتابعها", "كل أعضاء خيط"};
+    private static final String[] WHO = {"أنا فقط", "الحسابات التي أتابعها", "كل الـ Golocers"};
     private static final String[] KEYS = {"private", "following", "public"};
 
     /** Returns the number in international form (+9647…), or "" when it is not valid. */
