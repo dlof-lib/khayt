@@ -1729,7 +1729,7 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    private static byte[] thumbnail(byte[] source) throws IOException {
+    static byte[] thumbnail(byte[] source) throws IOException {
         Bitmap full = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(source)),
                 (decoder, info, src) -> {
                     decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
@@ -1801,7 +1801,8 @@ public class MainActivity extends Activity {
 
     private View linkCard(DocumentSnapshot d, String url, java.util.function.Consumer<View> love) {
         Blob picture = d.getBlob("linkImage");
-        String domain = LinkPreview.domain(url), name = Links.siteName(domain);
+        String domain = LinkPreview.domain(url);
+        String name = Links.siteName(domain).isEmpty() ? Downloads.label(url) : Links.siteName(domain);
         String media = Media.kind(url);
         int colour = siteColor(domain);
         // A picture keeps its shape; a known site without one still gets a face of its own.
@@ -1872,12 +1873,25 @@ public class MainActivity extends Activity {
     }
 
     /** Shows where a link leads, warns if it looks risky, then opens, copies or shares it. */
+    private void shelf(String libId, String owner) {
+        clear();
+        heading.setText("متجر الملفات");
+        LinearLayout page = Ui.column(this);
+        body.addView(page);
+        new FileStore(this, uid, myName).show(libId, owner.equals(uid), page, this::openLink, this::refresh);
+    }
+
     private void openLink(String url) {
+        if (Downloads.isApp(url)) {
+            Ui.toast(this, "روابط APK وملفات البرامج غير مسموحة");
+            return;
+        }
         String domain = LinkPreview.domain(url);
         String warning = LinkGuard.warning(url);
-        new AlertDialog.Builder(this)
+        AlertDialog.Builder ask = new AlertDialog.Builder(this)
                 .setTitle(domain.isEmpty() ? "رابط" : domain)
-                .setMessage((warning.isEmpty() ? "" : "تنبيه: " + warning + "\n\n") + url)
+                .setMessage((warning.isEmpty() ? "" : "تنبيه: " + warning + "\n\n")
+                        + Downloads.note(url) + url)
                 .setPositiveButton(warning.isEmpty() ? "فتح" : "فتح رغم التنبيه", (x, w) -> {
                     try {
                         startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
@@ -1886,8 +1900,11 @@ public class MainActivity extends Activity {
                     }
                 })
                 .setNeutralButton("نسخ", (x, w) -> copyLink(url))
-                .setNegativeButton("مشاركة", (x, w) -> shareLink(url))
-                .show();
+                .setNegativeButton("مشاركة", (x, w) -> shareLink(url));
+        if (Downloads.canSave(url) && warning.isEmpty()) {
+            ask.setPositiveButton("تنزيل", (x, w) -> Downloads.save(this, url));
+        }
+        ask.show();
     }
 
     private static String telegramText(String title, String text, String author) {
@@ -1952,6 +1969,22 @@ public class MainActivity extends Activity {
                 } else {
                     openLink(url);
                 }
+            });
+        }
+        java.util.regex.Matcher places = Places.IN_TEXT.matcher(shown);
+        while (places.find()) {
+            if (s.getSpans(places.start(), places.end(), ClickableSpan.class).length > 0) continue;
+            any = true;
+            String row = places.group(1).trim();
+            String city = places.group(2) == null ? "" : places.group(2).trim();
+            android.graphics.drawable.Drawable pin = getDrawable(R.drawable.ic_ui_place).mutate();
+            pin.setTint(Ui.BLUE);
+            pin.setBounds(0, 0, Ui.dp(this, 17), Ui.dp(this, 17));
+            s.setSpan(new android.text.style.ImageSpan(pin), places.start(), places.start() + 1,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            clickable(s, places.start(), places.end(), () -> {
+                tapped[0] = true;
+                Places.chosen(this, row, city, null, placeName -> open(() -> search(placeName)));
             });
         }
         java.util.regex.Matcher tags = Hashtags.TAG.matcher(shown);
@@ -2319,7 +2352,11 @@ public class MainActivity extends Activity {
                 String before = val(text), clean = Links.clean(url);
                 text.setText((before.isEmpty() ? "" : before + "\n") + (clean.isEmpty() ? url : clean));
                 text.setSelection(text.length());
-            }, send);
+            }, () -> Places.pick(this, line -> {
+                String before = val(text);
+                text.setText(before.isEmpty() ? line : before + "\n" + line);
+                text.setSelection(text.length());
+            }, null), send);
             composer.setVisibility(View.VISIBLE);
             text.addTextChangedListener(new TextWatcher() {
                 public void beforeTextChanged(CharSequence c, int a, int b, int n) { }
@@ -2825,6 +2862,7 @@ public class MainActivity extends Activity {
                 info.addView(rules);
             }
             body.addView(info);
+            body.addView(Ui.button(this, "▤ ملفات المكتبة", v -> open(() -> shelf(id, owner))));
             libraryStickers(id, owner, s);
             if (!str(d, "pinned").isEmpty()) pinned(id, str(d, "pinned"), owner.equals(uid), s);
             feed(db.collection("posts").whereEqualTo("libraryId", id));
@@ -3709,7 +3747,10 @@ public class MainActivity extends Activity {
                                 db.collection("memberships").whereEqualTo("userId", uid), "libraryName", "libraryId")),
                         "أتابعهم", (Runnable) () -> open(() -> people(
                                 db.collection("follows").whereEqualTo("userId", uid), "targetName", "targetId"))),
-                        Ui.button(this, "إعادات النشر", v -> open(this::myReposts))));
+                        Ui.button(this, "إعادات النشر", v -> open(this::myReposts)),
+                        Ui.button(this, "▤ متجر الملفات", v -> open(() -> shelf(null, ""))),
+                        Ui.button(this, "🌐 الدول", v -> Places.pick(this, null,
+                                placeName -> open(() -> search(placeName))))));
             }
         }
     }
@@ -3803,6 +3844,27 @@ public class MainActivity extends Activity {
     private void adminPanel() {
         int s = clear();
         heading.setText("لوحة المسؤول");
+        LinearLayout fileReports = Ui.column(this);
+        body.addView(fileReports);
+        db.collection("fileReports").limit(30).get().addOnSuccessListener(q -> {
+            if (s != screen) return;
+            for (DocumentSnapshot r : q) {
+                String libId = str(r, "libraryId");
+                LinearLayout card = Ui.card(this);
+                card.addView(Ui.text(this, "بلاغ عن ملف في رف مكتبة", 15, true));
+                card.addView(Ui.button(this, "فتح الرف", v -> open(() -> shelf(libId, ""))));
+                card.addView(Ui.danger(this, "حذف الملف", v -> confirm("حذف الملف؟", () -> {
+                    WriteBatch b = db.batch();
+                    b.delete(db.collection("libraries").document(libId)
+                            .collection("files").document(str(r, "fileId")));
+                    b.delete(r.getReference());
+                    b.commit().addOnSuccessListener(x -> refresh()).addOnFailureListener(this::fail);
+                })));
+                card.addView(Ui.button(this, "تجاهل البلاغ", v -> r.getReference().delete()
+                        .addOnSuccessListener(x -> refresh())));
+                fileReports.addView(card);
+            }
+        });
         body.addView(Ui.text(this, "البلاغات", 20, true));
         db.collection("reports").limit(30).get().addOnSuccessListener(q -> {
             if (s != screen) return;
