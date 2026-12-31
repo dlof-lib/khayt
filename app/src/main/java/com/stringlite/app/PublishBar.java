@@ -20,7 +20,7 @@ import android.widget.TextView;
  */
 final class PublishBar extends LinearLayout {
     private static final String[] STAGES = {"تجهيز", "إرسال", "منشور"};
-    private static final int INK = 0xFF12233F, GREEN = 0xFF137A3A, RED = 0xFFB3261E, IDLE = 0xFF9AA8BF;
+    private static final int INK = 0xFF1F1B16, GREEN = 0xFF137A3A, RED = 0xFFB3261E, IDLE = 0xFFB0A790;
 
     private final Activity a;
     private final TextView letter, title, detail, close;
@@ -48,10 +48,10 @@ final class PublishBar extends LinearLayout {
         LinearLayout row = Ui.row(a);
         row.setGravity(Gravity.CENTER_VERTICAL);
         FrameLayout thumb = new FrameLayout(a);
-        thumb.setBackground(LibraryViews.round(a, Ui.BLUE, 12));
+        thumb.setBackground(LibraryViews.round(a, Ui.YELLOW, 12));
         thumb.setClipToOutline(true);
         letter = Ui.text(a, "", 22, true);
-        letter.setTextColor(Color.WHITE);
+        letter.setTextColor(Ui.INK);
         letter.setGravity(Gravity.CENTER);
         thumb.addView(letter, new FrameLayout.LayoutParams(-1, -1));
         picture = new ImageView(a);
@@ -108,11 +108,11 @@ final class PublishBar extends LinearLayout {
         bar.setProgress(0);
         state(cancel == null ? "جارٍ النشر…" : "جارٍ تجهيز منشورك…", snippet, true);
         if (cancel != null) {
-            mark(0, Ui.BLUE);
+            mark(0, Ui.ACCENT);
             action("إلغاء", cancel);
             creepTo(450, 6000);
         } else {
-            mark(1, Ui.BLUE);
+            mark(1, Ui.ACCENT);
             creepTo(900, 9000);
         }
     }
@@ -122,7 +122,7 @@ final class PublishBar extends LinearLayout {
         if (image != null) picture.setImageBitmap(image);
         title.setText("جارٍ النشر…");
         actions.removeAllViews();
-        mark(1, Ui.BLUE);
+        mark(1, Ui.ACCENT);
         creepTo(900, 9000);
     }
 
@@ -202,11 +202,11 @@ final class PublishBar extends LinearLayout {
 
     private void action(String words, Runnable run) {
         TextView t = Ui.text(a, words, 14, true);
-        t.setTextColor(Ui.BLUE);
+        t.setTextColor(Ui.ACCENT);
         t.setGravity(Gravity.CENTER);
         t.setMinHeight(Ui.dp(a, 44));
         t.setPadding(Ui.dp(a, 16), 0, Ui.dp(a, 16), 0);
-        t.setBackground(LibraryViews.round(a, 0xFFE6F0FD, 22));
+        t.setBackground(LibraryViews.round(a, 0xFFFFF3CC, 22));
         t.setOnClickListener(v -> run.run());
         LayoutParams lp = new LayoutParams(-2, -2);
         lp.setMargins(Ui.dp(a, 4), Ui.dp(a, 8), Ui.dp(a, 4), 0);
