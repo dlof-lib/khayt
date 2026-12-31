@@ -398,6 +398,10 @@ public class MainActivity extends Activity {
     private LinearLayout composer;
 
     private int clear() {
+        if (reader != null) {
+            reader.dismiss();
+            reader = null;
+        }
         if (composer != null) {
             composer.removeAllViews();
             composer.setVisibility(View.GONE);
@@ -1186,10 +1190,83 @@ public class MainActivity extends Activity {
 
     private View postCard(DocumentSnapshot d) {
         try {
-            return buildPost(d);
+            return muted(d) ? mutedCard(d) : buildPost(d);
         } catch (RuntimeException e) {
             return Ui.text(this, "تعذر عرض هذا المنشور", 13, false);
         }
+    }
+
+    private List<String> mutedWords() {
+        List<String> words = new ArrayList<>();
+        for (String w : prefs().getString("muted", "").split("[،,\n]")) {
+            if (!w.trim().isEmpty()) words.add(w.trim().toLowerCase(java.util.Locale.ROOT));
+        }
+        return words;
+    }
+
+    /** Whether another writer's post holds a word this reader chose not to meet. */
+    private boolean muted(DocumentSnapshot d) {
+        List<String> words = mutedWords();
+        if (words.isEmpty() || str(d, "authorId").equals(uid)) return false;
+        String all = TextTidy.plain(str(d, "title") + " " + bodyOf(d)).toLowerCase(java.util.Locale.ROOT);
+        for (String w : words) if (all.contains(TextTidy.plain(w))) return true;
+        return false;
+    }
+
+    private View mutedCard(DocumentSnapshot d) {
+        LinearLayout box = PostStyle.post(this);
+        TextView note = Ui.text(this, "منشور فيه كلمة كتمتها · اضغط لإظهاره", 13, false);
+        note.setTextColor(PostStyle.MUTED);
+        note.setMinHeight(Ui.dp(this, 48));
+        box.addView(note);
+        box.setOnClickListener(v -> {
+            box.setOnClickListener(null);
+            box.removeAllViews();
+            box.setPadding(0, 0, 0, 0);
+            View full = buildPost(d);
+            full.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+            box.addView(full);
+        });
+        return box;
+    }
+
+    private void editMuted() {
+        EditText words = Ui.input(this, "كلمة، كلمة أخرى", true);
+        words.setText(prefs().getString("muted", ""));
+        new AlertDialog.Builder(this).setTitle("الكلمات المكتومة")
+                .setMessage("افصل بينها بفاصلة. تُطوى منشورات الآخرين التي تحويها، على هذا الهاتف فقط.")
+                .setView(words)
+                .setPositiveButton("حفظ", (d, w) -> {
+                    prefs().edit().putString("muted", words.getText().toString()).apply();
+                    refresh();
+                })
+                .setNegativeButton("إلغاء", null).show();
+    }
+
+    /** What this account has written, counted from its own posts. */
+    private void writingStats() {
+        Ui.toast(this, "جارٍ الحساب…");
+        db.collection("posts").whereEqualTo("authorId", uid).limit(300).get().addOnSuccessListener(q -> {
+            long likes = 0, comments = 0, reposts = 0, words = 0, best = -1;
+            String top = "";
+            for (DocumentSnapshot d : q.getDocuments()) {
+                String body = bodyOf(d);
+                long score = num(d, "likes") + num(d, "comments") + num(d, "reposts");
+                likes += num(d, "likes");
+                comments += num(d, "comments");
+                reposts += num(d, "reposts");
+                words += TextTidy.words(body);
+                if (score > best) {
+                    best = score;
+                    top = str(d, "title").isEmpty() ? body.substring(0, Math.min(40, body.length())) : str(d, "title");
+                }
+            }
+            new AlertDialog.Builder(this).setTitle("إحصاءات كتابتي")
+                    .setMessage("المنشورات: " + q.size() + (q.size() == 300 ? " (أول ٣٠٠ فقط)" : "")
+                            + "\nالكلمات: " + words + "\nالإعجابات: " + likes + "\nالتعليقات: " + comments
+                            + "\nإعادات النشر: " + reposts + (top.isEmpty() ? "" : "\n\nالأكثر تفاعلا: " + top))
+                    .setPositiveButton("حسناً", null).show();
+        }).addOnFailureListener(this::fail);
     }
 
     private View buildPost(DocumentSnapshot d) {
@@ -1203,6 +1280,8 @@ public class MainActivity extends Activity {
         String text = blob == null ? "" : Gz.unpack(blob.toBytes());
 
         LinearLayout card = PostStyle.post(this);
+        long frame = num(d, "frame");
+        if (Frames.known(frame)) Frames.apply(card, (int) frame);
         LinearLayout head = Ui.row(this);
         head.addView(authorWithLibrary(author, libId, libName));
         head.setGravity(Gravity.CENTER_VERTICAL);
@@ -1255,6 +1334,7 @@ public class MainActivity extends Activity {
         content.setLineSpacing(0, 1.15f);
         boolean[] tappedLink = {false};
         linkify(content, text, tappedLink);
+        content.setText(Article.shape(content.getText()));
         TextView expand = Ui.text(this, "عرض المزيد", 14, true);
         expand.setTextColor(Ui.BLUE);
         expand.setVisibility(View.GONE);
@@ -1293,6 +1373,10 @@ public class MainActivity extends Activity {
         }
         card.addView(content);
         card.addView(expand);
+        if (Article.is(text)) {
+            card.addView(Ui.button(this, (Poem.is(text) ? "اقرأ القصيدة · " : "اقرأ المقال · ") + Article.minutes(text) + " د",
+                    v -> readArticle(title, names[0], text)));
+        }
 
         String link = str(d, "link");
         if (!LinkPreview.domain(link).isEmpty()) card.addView(linkCard(d, link, love));
@@ -1370,6 +1454,15 @@ public class MainActivity extends Activity {
             return true;
         });
         return card;
+    }
+
+    private android.app.Dialog reader; // closed when a link inside it moves to another screen
+
+    private void readArticle(String title, String author, String text) {
+        TextView words = Ui.text(this, "", 20, false);
+        linkify(words, text, new boolean[1]);
+        words.setText(Article.shape(words.getText()));
+        reader = Article.read(this, title, author, words);
     }
 
     /** The quoted post is always read from the original, so nobody can put words in its author's mouth. */
@@ -1493,6 +1586,7 @@ public class MainActivity extends Activity {
         final String text = Inline.spoken(raw);
         List<String> items = new ArrayList<>();
         items.add(saved().contains(postId) ? "إزالة من المحفوظات" : "حفظ المنشور");
+        items.add("وضع القراءة والاستماع");
         items.add("نسخ النص");
         items.add("مشاركة رابط المنشور");
         items.add("نسخ رابط المنشور");
@@ -1520,6 +1614,9 @@ public class MainActivity extends Activity {
                 case "إزالة من المحفوظات":
                     saved().edit().remove(postId).apply();
                     refresh();
+                    break;
+                case "وضع القراءة والاستماع":
+                    readArticle(title, authorName, raw);
                     break;
                 case "نسخ النص":
                     ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
@@ -2006,11 +2103,16 @@ public class MainActivity extends Activity {
             }
             EditText title = limit(Ui.input(this, "العنوان (اختياري)", false), 100);
             EditText text = limit(Ui.input(this, "اكتب أو الصق نصك… ويمكنك لصق رابط https", true), 40000);
-            // Where it goes, then one quiet sheet to write on, then the tools.
+            // Who writes and where to, then one quiet sheet to write on, then the tools.
             LinearLayout where = Ui.row(this);
             where.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            where.addView(Ui.text(this, "النشر في", 14, false));
-            where.addView(lib, new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1));
+            where.addView(avatar(uid, 44));
+            LinearLayout who = Ui.column(this);
+            who.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+            who.addView(Ui.text(this, myName, 15, true));
+            lib.setContentDescription("المكتبة التي تنشر فيها");
+            who.addView(lib, new LinearLayout.LayoutParams(-1, Ui.dp(this, 44)));
+            where.addView(who, new LinearLayout.LayoutParams(0, -2, 1));
             body.addView(where);
             LinearLayout sheet = Ui.card(this);
             title.setBackground(null);
@@ -2027,12 +2129,14 @@ public class MainActivity extends Activity {
             sheet.addView(line, new LinearLayout.LayoutParams(-1, Ui.dp(this, 1)));
             sheet.addView(text);
             body.addView(sheet);
-            body.addView(ComposeTools.bar(this, title, text));
+            android.content.SharedPreferences draft = getSharedPreferences("draft_" + uid, MODE_PRIVATE);
+            int[] frame = {quoteId == null ? draft.getInt("frame", 0) : 0};
+            if (refill != null) frame[0] = Integer.parseInt(refill[2]);
+            body.addView(ComposeTools.bar(this, title, text, frame));
             LinearLayout slot = Ui.column(this);
             body.addView(slot);
             Map<String, Object> card = new HashMap<>();
             String[] state = {"", ""}; // address shown, address whose card was removed
-            android.content.SharedPreferences draft = getSharedPreferences("draft_" + uid, MODE_PRIVATE);
             if (quoteId == null) {
                 title.setText(draft.getString("title", ""));
                 text.setText(draft.getString("text", ""));
@@ -2072,6 +2176,10 @@ public class MainActivity extends Activity {
             }
             livePreview(text, slot, card, state);
             if (quoteId != null) body.addView(quoteBox(quoteId));
+            body.addView(Ui.text(this, "إطار المنشور", 14, true));
+            body.addView(Frames.picker(this, frame, () -> {
+                if (quoteId == null) draft.edit().putInt("frame", frame[0]).apply();
+            }));
             android.widget.Switch byAi = new android.widget.Switch(this);
             byAi.setText("مكتوب بالذكاء الاصطناعي");
             android.widget.Switch toChannel = new android.widget.Switch(this);
@@ -2082,7 +2190,8 @@ public class MainActivity extends Activity {
             options.addView(byAi);
             if (Telegram.linked(this, uid)) options.addView(toChannel);
             body.addView(options);
-            body.addView(Ui.primary(this, "نشر", v -> {
+            Composer.Bar[] dock = new Composer.Bar[1];
+            Runnable send = () -> {
                 if (val(text).isEmpty()) {
                     Ui.toast(this, "النص فارغ");
                     return;
@@ -2108,6 +2217,7 @@ public class MainActivity extends Activity {
                 m.put("reposts", 0);
                 m.put("comments", 0);
                 if (byAi.isChecked()) m.put("ai", true);
+                if (frame[0] > 0) m.put("frame", frame[0]); // left out otherwise, as older rules expect
                 if (quoteId != null) m.put("quoteId", quoteId);
                 m.put("createdAt", FieldValue.serverTimestamp());
                 String id = (9999999999999L - System.currentTimeMillis()) + "_"
@@ -2119,12 +2229,13 @@ public class MainActivity extends Activity {
                     url = "";
                 }
                 String keptTitle = title.getText().toString(), keptText = text.getText().toString();
+                int keptFrame = frame[0];
                 String snippet = val(title).isEmpty() ? Inline.strip(val(text)).replace('\n', ' ').trim() : val(title);
                 boolean channel = toChannel.isChecked();
                 int run = ++publishRun;
                 Runnable edit = () -> {
                     publishBar.hide();
-                    refill = new String[]{keptTitle, keptText};
+                    refill = new String[]{keptTitle, keptText, String.valueOf(keptFrame)};
                     open(() -> compose(quoteId, l.getId()));
                 };
                 Runnable[] publish = new Runnable[1];
@@ -2149,7 +2260,8 @@ public class MainActivity extends Activity {
                                     int now = clear();
                                     heading.setText("المنشور");
                                     showPost(id, now);
-                                }));
+                                }), () -> shareLink(ShareLinks.text(
+                                        postHeading(keptTitle.trim(), myName), "p", id)));
                                 // At the top of the home feed the new post can simply appear.
                                 if (back.isEmpty() && chosenTab == Chrome.NavItem.HOME && scroller.getScrollY() == 0) {
                                     refresh();
@@ -2158,7 +2270,8 @@ public class MainActivity extends Activity {
                             .addOnFailureListener(e -> {
                                 publishBar.removeCallbacks(slow);
                                 if (draft.getString("text", "").isEmpty()) {
-                                    draft.edit().putString("title", keptTitle).putString("text", keptText).apply();
+                                    draft.edit().putString("title", keptTitle).putString("text", keptText)
+                                            .putInt("frame", keptFrame).apply();
                                 }
                                 if (run != publishRun) {
                                     fail(e);
@@ -2166,6 +2279,8 @@ public class MainActivity extends Activity {
                                 }
                                 publishBar.failed(Net.explain(e), () -> {
                                     publishBar.start(snippet, Art.cloth(id), null);
+                                    Object again = m.get("linkImage");
+                                    if (again != null) publishBar.sending(picture((Blob) again));
                                     publish[0].run();
                                 }, edit);
                             });
@@ -2191,7 +2306,29 @@ public class MainActivity extends Activity {
                         publish[0].run();
                     });
                 }
-            }));
+            };
+            dock[0] = new Composer.Bar(this, composer, () -> {
+                android.content.ClipData copied = ((android.content.ClipboardManager)
+                        getSystemService(CLIPBOARD_SERVICE)).getPrimaryClip();
+                String url = copied == null || copied.getItemCount() == 0 ? ""
+                        : Links.first(String.valueOf(copied.getItemAt(0).coerceToText(this)));
+                if (url.isEmpty()) {
+                    Ui.toast(this, "انسخ رابط https أولاً ثم اضغط هنا");
+                    return;
+                }
+                String before = val(text), clean = Links.clean(url);
+                text.setText((before.isEmpty() ? "" : before + "\n") + (clean.isEmpty() ? url : clean));
+                text.setSelection(text.length());
+            }, send);
+            composer.setVisibility(View.VISIBLE);
+            text.addTextChangedListener(new TextWatcher() {
+                public void beforeTextChanged(CharSequence c, int a, int b, int n) { }
+                public void onTextChanged(CharSequence c, int a, int b, int n) { }
+                public void afterTextChanged(Editable e) {
+                    dock[0].ready(!val(text).isEmpty());
+                }
+            });
+            dock[0].ready(!val(text).isEmpty());
         }).addOnFailureListener(this::fail);
     }
 
@@ -3587,6 +3724,8 @@ public class MainActivity extends Activity {
         items.add("أمان الحساب");
         items.add("المحظورون");
         items.add("حجم خط القراءة");
+        items.add("الكلمات المكتومة");
+        items.add("إحصاءات كتابتي");
         items.add("قوانين خيط");
         if (admin) items.add("لوحة المسؤول");
         items.add("تبديل الحساب");
@@ -3608,6 +3747,12 @@ public class MainActivity extends Activity {
                     break;
                 case "المحظورون":
                     open(this::blockedList);
+                    break;
+                case "الكلمات المكتومة":
+                    editMuted();
+                    break;
+                case "إحصاءات كتابتي":
+                    writingStats();
                     break;
                 case "المحفوظات":
                     open(this::savedPosts);
