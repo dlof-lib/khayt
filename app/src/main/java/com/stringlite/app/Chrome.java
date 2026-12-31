@@ -6,7 +6,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.drawable.Drawable;
+import android.os.SystemClock;
 import android.view.View;
 
 /** The app's frame drawn from one idea, a thread: loader, header stitch and bottom bar. */
@@ -22,15 +22,27 @@ final class Chrome {
         return p;
     }
 
-    /** The app's owl, breathing while something loads. Still when animations are off. */
+    /**
+     * The app's owl inside a turning golden thread, blinking and glancing while something loads.
+     * Fades in late so a quick load does not flash it. Still when animations are off.
+     */
     static final class Loader extends View {
         private final float d = getResources().getDisplayMetrics().density;
-        private final Drawable owl;
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint track = line(0x26E0A800, 3 * d), thread = line(Art.GOLD, 3 * d);
+        private long started;
 
         Loader(Context c) {
             super(c);
-            owl = c.getDrawable(R.drawable.ic_app);
             setContentDescription("جارٍ التحميل");
+        }
+
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            started = SystemClock.uptimeMillis();
+            setAlpha(0);
+            animate().alpha(1).setStartDelay(150).setDuration(200);
         }
 
         @Override
@@ -41,11 +53,33 @@ final class Chrome {
         @Override
         protected void onDraw(Canvas c) {
             boolean moving = ValueAnimator.areAnimatorsEnabled();
-            double t = moving ? (System.currentTimeMillis() % 1400) / 1400.0 : 0;
-            int half = Math.round((32 + 3 * (float) Math.sin(t * 2 * Math.PI)) * d);
-            int x = getWidth() / 2, y = getHeight() / 2;
-            owl.setBounds(x - half, y - half, x + half, y + half);
-            owl.draw(c);
+            long t = moving ? SystemClock.uptimeMillis() - started : 0;
+            float x = getWidth() / 2f, y = getHeight() / 2f, r = 44 * d;
+
+            // The thread: it turns, and grows and shrinks as it goes.
+            float sweep = 150 - 90 * (float) Math.cos(t / 1800.0 * 2 * Math.PI);
+            float head = -90 + (t % 1500) * 360 / 1500f;
+            c.drawCircle(x, y, r, track);
+            c.drawArc(x - r, y - r, x + r, y + r, head - sweep, sweep, false, thread);
+            double angle = Math.toRadians(head);
+            fill.setStyle(Paint.Style.FILL);
+            fill.setColor(Art.GOLD);
+            c.drawCircle(x + r * (float) Math.cos(angle), y + r * (float) Math.sin(angle), 5 * d, fill);
+
+            // The owl: a blink every 2.4 s, a look left and right every 3.6 s.
+            float open = 1, look = 0;
+            long blink = (t + 1500) % 2400, glance = t % 3600;
+            if (moving && blink < 180) open = Math.abs(blink - 90) / 90f;
+            if (glance > 1300 && glance < 2500) {
+                look = (float) Math.sin((glance - 1300) / 1200f * 2 * Math.PI) * 2.5f;
+            }
+            c.save();
+            c.translate(x, y);
+            c.scale(.85f * d, .85f * d);
+            c.translate(-54, -54);
+            Owl.draw(c, fill, open, look);
+            c.restore();
+
             if (moving && isShown()) postInvalidateOnAnimation();
         }
     }
