@@ -842,13 +842,103 @@ public class MainActivity extends Activity {
         heading.setText("الرئيسية");
         body.addView(SearchBar.door(this, "ابحث في Goloc", () -> openSearch("", 0)));
         body.addView(Ui.primary(this, "✎ منشور جديد", v -> open(() -> compose(null))));
-        body.addView(choices(new String[]{"الكل", "متابعاتي"}, followingOnly ? 1 : 0, i -> {
+        body.addView(choices(new String[]{"الكل", "متابعاتي", "المعاد نشره"}, repostsOnly ? 2 : followingOnly ? 1 : 0, i -> {
+            repostsOnly = i == 2;
             if (followingOnly && i == 1) linksChanged(); // pressing again reloads the lists
             followingOnly = i == 1;
             refresh();
         }));
-        if (followingOnly) followingFeed();
+        if (repostsOnly) repostFeed();
+        else if (followingOnly) followingFeed();
         else feed(db.collection("posts"));
+    }
+
+    private boolean repostsOnly;
+
+    /** What the people I follow (and I) passed on, newest first. */
+    private void repostFeed() {
+        int s = screen;
+        LinearLayout list = PostStyle.feed(this);
+        body.addView(list);
+        Query newest = db.collection("reposts").orderBy("createdAt", Query.Direction.DESCENDING);
+        Consumer<List<String>> show = people -> {
+            Set<String> wanted = new HashSet<>(people);
+            wanted.add(uid);
+            reposts(newest, wanted, list, s, "لا توجد إعادات نشر بعد");
+        };
+        if (links().fresh(uid, LINKS_AGE)) {
+            show.accept(links().ids(uid, LinkStore.FOLLOWS));
+            return;
+        }
+        Pager.all(db.collection("follows").whereEqualTo("userId", uid)).addOnSuccessListener(follows -> {
+            if (s != screen) return;
+            List<String> people = new ArrayList<>();
+            for (DocumentSnapshot d : follows) people.add(str(d, "targetId"));
+            show.accept(people);
+        }).addOnFailureListener(this::fail);
+    }
+
+    /** Shows reposted posts, each once, under a line naming who passed it on. {@code wanted} may be null. */
+    private void reposts(Query q, Set<String> wanted, LinearLayout list, int s, String empty) {
+        Set<String> shown = new HashSet<>();
+        paged(q, null, 30, list, s, page -> {
+            java.util.Map<String, List<DocumentSnapshot>> byPost = new java.util.LinkedHashMap<>();
+            for (DocumentSnapshot r : page) {
+                String who = str(r, "userId");
+                if (blocked.contains(who) || wanted != null && !wanted.contains(who)) continue;
+                if (shown.contains(str(r, "postId"))) continue;
+                byPost.computeIfAbsent(str(r, "postId"), k -> new ArrayList<>()).add(r);
+            }
+            shown.addAll(byPost.keySet());
+            LinearLayout group = PostStyle.feed(this); // holds this page's place above "more"
+            list.addView(PostStyle.edge(this, group));
+            List<Task<DocumentSnapshot>> posts = new ArrayList<>();
+            for (String id : byPost.keySet()) posts.add(db.collection("posts").document(id).get());
+            Tasks.whenAllComplete(posts).addOnSuccessListener(done -> {
+                if (s != screen) return;
+                int i = 0;
+                for (List<DocumentSnapshot> by : byPost.values()) {
+                    Task<DocumentSnapshot> t = posts.get(i++);
+                    if (!t.isSuccessful() || !t.getResult().exists()
+                            || blocked.contains(str(t.getResult(), "authorId"))) continue;
+                    group.addView(repostLine(by));
+                    group.addView(postCard(t.getResult()));
+                }
+                if (group.getChildCount() == 0 && wanted != null && shown.size() == byPost.size()) {
+                    group.addView(Ui.text(this, empty, 15, false));
+                }
+            });
+        }, empty);
+    }
+
+    /** A tinted strip above a reposted post: overlapping faces, who passed it on, and when. */
+    private View repostLine(List<DocumentSnapshot> by) {
+        LinearLayout strip = Ui.row(this);
+        strip.setGravity(Gravity.CENTER_VERTICAL);
+        strip.setPadding(Ui.dp(this, 12), Ui.dp(this, 7), Ui.dp(this, 12), Ui.dp(this, 7));
+        android.graphics.drawable.GradientDrawable tint = new android.graphics.drawable.GradientDrawable();
+        tint.setColor(0x1400A884);
+        tint.setCornerRadius(Ui.dp(this, 20));
+        strip.setBackground(tint);
+
+        for (int i = 0; i < Math.min(3, by.size()); i++) {
+            ImageView face = avatar(str(by.get(i), "userId"), 24);
+            if (i > 0) ((LinearLayout.LayoutParams) face.getLayoutParams()).setMarginStart(-Ui.dp(this, 9));
+            strip.addView(face);
+        }
+
+        String first = str(by.get(0), "userId");
+        String more = by.size() == 2 ? " وشخص آخر" : by.size() > 2 ? " و" + (by.size() - 1) + " آخرون" : "";
+        String when = ago(by.get(0).getDate("createdAt"));
+        TextView words = Ui.text(this, "⇄ أُعيد نشره" + when, 13, true);
+        words.setTextColor(0xFF00796B);
+        words.setPaddingRelative(Ui.dp(this, 8), 0, 0, 0);
+        Consumer<String> say = name -> words.setText("⇄ " + name + more + " · إعادة نشر" + when);
+        if (first.equals(uid)) say.accept("أنت");
+        else Names.user(first, say::accept);
+        strip.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        strip.setOnClickListener(v -> open(() -> profile(first)));
+        return strip;
     }
 
     /** A row of choices; the current one is marked. */
@@ -874,13 +964,91 @@ public class MainActivity extends Activity {
         links().clear(uid);
     }
 
+    /** Reposts still to be placed among the followed posts, newest first: {repost, post}. */
+    private final List<DocumentSnapshot[]> waitingReposts = new ArrayList<>();
+    private final Set<String> followShown = new HashSet<>();
+
+    /** Reads the latest reposts of the people I follow, then shows the feed around them. */
+    private void withReposts(List<String> people, List<String> libs, LinearLayout list, int s) {
+        waitingReposts.clear();
+        followShown.clear();
+        Runnable posts = () -> showFollowing(people, libs, list, s);
+        if (people.isEmpty()) {
+            posts.run();
+            return;
+        }
+        Set<String> wanted = new HashSet<>(people);
+        Query newest = db.collection("reposts").orderBy("createdAt", Query.Direction.DESCENDING).limit(50);
+        // Ask for the followed people's own reposts, 30 names a query. Without the index, or with
+        // very long lists, fall back to picking them out of everyone's newest.
+        List<Task<QuerySnapshot>> own = new ArrayList<>();
+        for (int from = 0; people.size() <= 150 && from < people.size(); from += 30) {
+            own.add(db.collection("reposts")
+                    .whereIn("userId", new ArrayList<>(people.subList(from, Math.min(from + 30, people.size()))))
+                    .orderBy("createdAt", Query.Direction.DESCENDING).limit(30).get());
+        }
+        Task<List<QuerySnapshot>> read = Tasks.<QuerySnapshot>whenAllSuccess(own).<List<QuerySnapshot>>continueWithTask(t ->
+                t.isSuccessful() && !own.isEmpty() ? Tasks.forResult(t.getResult())
+                        : newest.get().continueWith(a -> java.util.Collections.singletonList(a.getResult())));
+        loading(read, list, Skeleton.POSTS).addOnSuccessListener(snaps -> {
+            if (s != screen) return;
+            List<DocumentSnapshot> got = new ArrayList<>();
+            for (QuerySnapshot snap : snaps) got.addAll(snap.getDocuments());
+            got.sort((a, b) -> {
+                Date x = a.getDate("createdAt"), y = b.getDate("createdAt");
+                if (x == null || y == null) return x == y ? 0 : x == null ? -1 : 1;
+                return y.compareTo(x);
+            });
+            java.util.Map<String, DocumentSnapshot> latest = new java.util.LinkedHashMap<>();
+            for (DocumentSnapshot r : got) {
+                String who = str(r, "userId");
+                if (wanted.contains(who) && !blocked.contains(who)) latest.putIfAbsent(str(r, "postId"), r);
+            }
+            List<Task<DocumentSnapshot>> found = new ArrayList<>();
+            for (String id : latest.keySet()) found.add(db.collection("posts").document(id).get());
+            Tasks.whenAllComplete(found).addOnSuccessListener(done -> {
+                if (s != screen) return;
+                int i = 0;
+                for (DocumentSnapshot r : latest.values()) {
+                    Task<DocumentSnapshot> t = found.get(i++);
+                    if (t.isSuccessful() && t.getResult().exists()
+                            && !blocked.contains(str(t.getResult(), "authorId"))) {
+                        waitingReposts.add(new DocumentSnapshot[]{r, t.getResult()});
+                    }
+                }
+                posts.run();
+            });
+        }).addOnFailureListener(e -> {
+            if (s == screen) posts.run(); // the feed matters more than the reposts
+        });
+    }
+
+    /** Places every waiting repost newer than {@code limit}; null places them all. */
+    private void flushReposts(LinearLayout list, Date limit) {
+        while (!waitingReposts.isEmpty()) {
+            DocumentSnapshot[] next = waitingReposts.get(0);
+            Date at = next[0].getDate("createdAt");
+            if (limit != null && at != null && !at.after(limit)) return;
+            waitingReposts.remove(0);
+            if (!followShown.add(next[1].getId())) continue;
+            list.addView(repostLine(java.util.Collections.singletonList(next[0])));
+            list.addView(postCard(next[1]));
+        }
+    }
+
+    private void addFollowed(LinearLayout list, DocumentSnapshot d) {
+        Date written = d.getDate("createdAt");
+        if (written != null) flushReposts(list, written);
+        if (followShown.add(d.getId())) list.addView(postCard(d));
+    }
+
     /** Posts from followed accounts and joined libraries. The two lists are kept on the phone. */
     private void followingFeed() {
         int s = screen;
         LinearLayout list = PostStyle.feed(this);
         body.addView(list);
         if (links().fresh(uid, LINKS_AGE)) {
-            showFollowing(links().ids(uid, LinkStore.FOLLOWS), links().ids(uid, LinkStore.JOINED), list, s);
+            withReposts(links().ids(uid, LinkStore.FOLLOWS), links().ids(uid, LinkStore.JOINED), list, s);
             return;
         }
         Task<List<DocumentSnapshot>> follows = Pager.all(db.collection("follows").whereEqualTo("userId", uid));
@@ -891,7 +1059,7 @@ public class MainActivity extends Activity {
             for (DocumentSnapshot d : follows.getResult()) people.add(str(d, "targetId"));
             for (DocumentSnapshot d : joined.getResult()) libs.add(str(d, "libraryId"));
             links().save(uid, people, libs);
-            showFollowing(people, libs, list, s);
+            withReposts(people, libs, list, s);
         }).addOnFailureListener(this::fail);
     }
 
@@ -946,12 +1114,13 @@ public class MainActivity extends Activity {
             for (DocumentSnapshot d : snap) {
                 if (blocked.contains(str(d, "authorId"))) continue;
                 if (people.contains(str(d, "authorId")) || libs.contains(str(d, "libraryId"))) {
-                    list.addView(postCard(d));
+                    addFollowed(list, d);
                     found++;
                 }
             }
             if (snap.size() < 50) {
-                if (found == 0) list.addView(Ui.text(this, "لا توجد منشورات بعد", 15, false));
+                flushReposts(list, null);
+                if (followShown.isEmpty()) list.addView(Ui.text(this, "لا توجد منشورات بعد", 15, false));
                 return;
             }
             DocumentSnapshot last = snap.getDocuments().get(49);
@@ -996,9 +1165,11 @@ public class MainActivity extends Activity {
             for (DocumentSnapshot d : all.values()) {
                 if (shown++ == PAGE) break;
                 last = d.getId();
-                if (!blocked.contains(str(d, "authorId"))) list.addView(postCard(d));
+                if (!blocked.contains(str(d, "authorId"))) addFollowed(list, d);
             }
-            if (after == null && all.isEmpty()) list.addView(Ui.text(this, "لا توجد منشورات بعد", 15, false));
+            boolean ended = last == null || !(full || all.size() > PAGE);
+            if (ended) flushReposts(list, null);
+            if (after == null && all.isEmpty() && followShown.isEmpty()) list.addView(Ui.text(this, "لا توجد منشورات بعد", 15, false));
             if (last != null && (full || all.size() > PAGE)) {
                 String cursor = last;
                 list.addView(Ui.button(this, "المزيد", v -> {
@@ -1690,6 +1861,7 @@ public class MainActivity extends Activity {
                 Map<String, Object> m = new HashMap<>();
                 m.put("userId", uid);
                 m.put("postId", postId);
+                if (kind.equals("reposts")) m.put("createdAt", FieldValue.serverTimestamp());
                 t.set(mark, m);
             }
             t.update(post, kind, FieldValue.increment(on ? -1 : 1));
@@ -2098,7 +2270,7 @@ public class MainActivity extends Activity {
         String shown = Inline.parse(text, hidden);
         SpannableString s = new SpannableString(shown);
         for (Inline.Link l : hidden) {
-            clickable(s, l.start, l.end, () -> {
+            linked(s, l, () -> {
                 tapped[0] = true;
                 openHidden(l.url);
             });
@@ -2156,7 +2328,65 @@ public class MainActivity extends Activity {
     }
 
     /** A link hidden in a word, by its kind. */
+    /** A small card for a pressed account, so the reader keeps their place. */
+    private void peek(String id) {
+        int s = screen;
+        db.collection("users").document(id).get().addOnSuccessListener(d -> {
+            if (s != screen || isFinishing()) return;
+            if (!d.exists()) {
+                Ui.toast(this, "الحساب غير موجود");
+                return;
+            }
+            LinearLayout box = Ui.column(this);
+            box.setGravity(Gravity.CENTER_HORIZONTAL);
+            box.setPadding(Ui.dp(this, 20), Ui.dp(this, 20), Ui.dp(this, 20), Ui.dp(this, 12));
+            box.addView(avatar(id, 76));
+            TextView name = Ui.text(this, str(d, "name"), 20, true);
+            name.setGravity(Gravity.CENTER);
+            box.addView(name);
+            long[] total = {num(d, "followers")};
+            TextView count = Ui.text(this, "المتابعون: " + total[0], 13, false);
+            count.setTextColor(0xFF756B58);
+            count.setGravity(Gravity.CENTER);
+            box.addView(count);
+            if (!str(d, "bio").isEmpty()) {
+                TextView bio = Ui.text(this, str(d, "bio"), 14, false);
+                bio.setGravity(Gravity.CENTER);
+                bio.setMaxLines(3);
+                bio.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                box.addView(bio);
+            }
+            AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+            if (!id.equals(uid) && !blocked.contains(id)) {
+                Map<String, Object> m = new HashMap<>();
+                m.put("userId", uid);
+                m.put("userName", myName);
+                m.put("targetId", id);
+                m.put("targetName", str(d, "name"));
+                LinearLayout follow = Ui.column(this);
+                box.addView(follow, new LinearLayout.LayoutParams(-1, -2));
+                followButton(follow, db.collection("follows").document(uid + "_" + id), m,
+                        db.collection("users").document(id), str(d, "name"), step -> {
+                            total[0] = Math.max(0, total[0] + step);
+                            count.setText("المتابعون: " + total[0]);
+                            linksChanged();
+                        }, s);
+            }
+            box.addView(Ui.button(this, "عرض الحساب", v -> {
+                dialog.dismiss();
+                open(() -> profile(id));
+            }), new LinearLayout.LayoutParams(-1, -2));
+            dialog.show();
+            dialog.getWindow().setGravity(Gravity.BOTTOM);
+            dialog.getWindow().setLayout(-1, -2);
+        }).addOnFailureListener(this::fail);
+    }
+
     private void openHidden(String url) {
+        if (url.startsWith("khayt://u/")) {
+            peek(url.substring("khayt://u/".length()));
+            return;
+        }
         if (Links.INSIDE.matcher(url).matches()) {
             inside = url;
             openInside();
@@ -2190,6 +2420,30 @@ public class MainActivity extends Activity {
                 }
             });
         }
+    }
+
+    /** A mention reads as a tinted name; a mention of me stands out in amber. Other links stay links. */
+    private void linked(SpannableString s, Inline.Link l, Runnable act) {
+        boolean mention = l.url.startsWith("khayt://") && l.start < s.length() && s.charAt(l.start) == '@';
+        if (!mention) {
+            clickable(s, l.start, l.end, act);
+            return;
+        }
+        boolean me = l.url.equals("khayt://u/" + uid);
+        s.setSpan(new ClickableSpan() {
+            @Override
+            public void onClick(View v) {
+                act.run();
+            }
+
+            @Override
+            public void updateDrawState(android.text.TextPaint paint) {
+                paint.setColor(me ? 0xFF8A5300 : 0xFF00796B);
+                paint.bgColor = me ? 0x40FFC53D : 0x1A00796B;
+                paint.setFakeBoldText(true);
+                paint.setUnderlineText(false);
+            }
+        }, l.start, l.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
     private static void clickable(SpannableString s, int from, int to, Runnable act) {
@@ -2356,7 +2610,7 @@ public class MainActivity extends Activity {
             body.addView(ComposeTools.bar(this, title, text, frame));
             body.addView(Ui.button(this, "◈ أضف مجسماً 3D من رابط", v -> addModel(text)));
             body.addView(Ui.button(this, "@ أشر إلى شخص أو مكتبة",
-                    v -> MentionPicker.show(this, text, uid, blocked, 40000, -1)));
+                    v -> MentionPicker.show(this, text, uid, blocked, 40000, -1, this::avatar)));
             LinearLayout slot = Ui.column(this);
             body.addView(slot);
             Map<String, Object> card = new HashMap<>();
@@ -2399,7 +2653,7 @@ public class MainActivity extends Activity {
                 shared = null;
             }
             livePreview(text, slot, card, state);
-            MentionPicker.watch(this, text, uid, blocked, 40000);
+            MentionPicker.watch(this, text, uid, blocked, 40000, this::avatar);
             if (quoteId != null) body.addView(quoteBox(quoteId));
             body.addView(Ui.text(this, "إطار المنشور", 14, true));
             body.addView(Frames.picker(this, frame, () -> {
@@ -2660,7 +2914,7 @@ public class MainActivity extends Activity {
             }
         });
         text.setText(prefs().getString("comment_" + postId, ""));
-        MentionPicker.watch(this, text, uid, blocked, 1000);
+        MentionPicker.watch(this, text, uid, blocked, 1000, this::avatar);
         ready.run();
         send.setOnClickListener(v -> {
             if (val(text).isEmpty() || sending[0]) return;
@@ -2776,7 +3030,7 @@ public class MainActivity extends Activity {
                     marked.setSpan(new android.text.style.ForegroundColorSpan(Ui.ACCENT), 0, end,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
-                for (Inline.Link l : hidden) clickable(marked, l.start, l.end, () -> openHidden(l.url));
+                for (Inline.Link l : hidden) linked(marked, l, () -> openHidden(l.url));
                 t.setText(marked);
                 if (!hidden.isEmpty()) t.setMovementMethod(LinkMovementMethod.getInstance());
             }
@@ -3913,7 +4167,7 @@ public class MainActivity extends Activity {
 
     /** Three tabs under the identity card. Only the content below them is redrawn. */
     private void profileTabs(String id, List<DocumentSnapshot> libs) {
-        String[] names = {"المكتبات", "المنشورات", "الصلات"};
+        String[] names = {"المكتبات", "المنشورات", "الصلات", "أعاد نشره"};
         LinearLayout bar = Ui.row(this);
         bar.setBackgroundColor(Color.WHITE);
         LinearLayout content = Ui.column(this);
@@ -3955,6 +4209,11 @@ public class MainActivity extends Activity {
             libraryBooks(content, libs);
         } else if (chosen == 1) {
             feed(db.collection("posts").whereEqualTo("authorId", id), content);
+        } else if (chosen == 3) {
+            LinearLayout list = PostStyle.feed(this);
+            content.addView(list);
+            reposts(db.collection("reposts").whereEqualTo("userId", id).orderBy(FieldPath.documentId()),
+                    null, list, screen, "لا توجد إعادات نشر بعد");
         } else {
             Runnable members = () -> open(() -> people(
                     db.collection("memberships").whereEqualTo("ownerId", id), "userName", "userId"));
@@ -4049,9 +4308,7 @@ public class MainActivity extends Activity {
         LinearLayout list = Ui.column(this);
         body.addView(list);
         Query mine = db.collection("reposts").whereEqualTo("userId", uid).orderBy(FieldPath.documentId());
-        paged(mine, null, 30, list, s, page -> {
-            for (DocumentSnapshot r : page) showPost(str(r, "postId"), s);
-        }, null);
+        reposts(mine, null, list, s, "لم تُعد نشر أي منشور بعد");
     }
 
     private void showPost(String postId, int s) {
