@@ -399,7 +399,7 @@ final class Art {
     /** The post actions, each drawn with the thread. */
     static final class Action extends View {
         static final int LIKE = 0, COMMENT = 1, REPOST = 2, SAVE = 3, STICKER = 4, SHARE = 5;
-        private static final int IDLE = 0xFF756B58, LOVE = 0xFFC2334D, AGAIN = 0xFF00796B;
+        private static final int IDLE = 0xFF756B58, LOVE = 0xFFE5234A, AGAIN = 0xFF00796B;
         private final int kind;
         private long count;
         private boolean on;
@@ -465,6 +465,195 @@ final class Art {
             setMeasuredDimension(MeasureSpec.getSize(w), Math.round(48 * d));
         }
 
+        /** A soft heart, about 22 units wide, centred on (x, y). */
+        static Path heart(float x, float y, float u) {
+            Path p = new Path();
+            p.moveTo(x, y + 10 * u);
+            p.cubicTo(x - 3 * u, y + 8 * u, x - 11.5f * u, y + 2.5f * u, x - 11.5f * u, y - 3.5f * u);
+            p.cubicTo(x - 11.5f * u, y - 11 * u, x - 2.5f * u, y - 12 * u, x, y - 5.5f * u);
+            p.cubicTo(x + 2.5f * u, y - 12 * u, x + 11.5f * u, y - 11 * u, x + 11.5f * u, y - 3.5f * u);
+            p.cubicTo(x + 11.5f * u, y + 2.5f * u, x + 3 * u, y + 8 * u, x, y + 10 * u);
+            p.close();
+            return p;
+        }
+
+        /** Orange to red to pink, from the lower corner to the upper one. */
+        static android.graphics.Shader warm(float x, float y, float r) {
+            return new android.graphics.LinearGradient(x - r, y + r, x + r, y - r,
+                    new int[]{0xFFFF8A3D, 0xFFF4284E, 0xFFD6249F}, null,
+                    android.graphics.Shader.TileMode.CLAMP);
+        }
+
+        @Override
+        protected void drawableStateChanged() {
+            super.drawableStateChanged();
+            invalidate(); // the icon sinks under the finger
+        }
+
+        /** The like, comment and repost buttons: a capsule holding the sign and its count. */
+        private void social(Canvas c, float d) {
+            boolean liked = kind == LIKE && on;
+            boolean sent = kind == REPOST && on;
+            boolean stored = kind == SAVE && on;
+            int color = liked ? LOVE : sent ? AGAIN : stored ? 0xFFB97400 : IDLE;
+            Paint t = fill(color);
+            t.setTextSize(14 * d);
+            t.setTypeface(Typeface.DEFAULT_BOLD);
+            String number = count > 0 ? brief(count) : "";
+            float words = count > 0 ? 5 * d + t.measureText(number) : 0;
+            float left = (getWidth() - 22 * d - words) / 2f;
+            float x = left + 11 * d, y = getHeight() / 2f;
+
+            // A tinted capsule, so the row reads as buttons.
+            c.drawRoundRect(Math.max(d, left - 9 * d), y - 17 * d,
+                    Math.min(getWidth() - d, left + 22 * d + words + 9 * d), y + 17 * d,
+                    17 * d, 17 * d, fill(liked ? 0x1AF4284E : sent ? 0x1A00A884 : stored ? 0x24FFB300 : 0x0F756B58));
+
+            float s = 1;
+            if ((liked || sent || stored) && progress < 1) {
+                // Squeeze, then spring past full size and settle.
+                if (progress < 0.2f) s = 1 - 2 * progress;
+                else {
+                    float k = (progress - 0.2f) / 0.8f;
+                    s = 1 - 0.4f * (float) (Math.exp(-4 * k) * Math.cos(3 * Math.PI * k));
+                }
+                burstAround(c, x, y, d, sent);
+            }
+            if (isPressed()) s *= 0.85f;
+
+            Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
+            line.setStyle(Paint.Style.STROKE);
+            line.setStrokeWidth(1.9f * d);
+            line.setStrokeCap(Paint.Cap.ROUND);
+            line.setStrokeJoin(Paint.Join.ROUND);
+            line.setColor(color);
+
+            c.save();
+            c.scale(s, s, x, y);
+            if (kind == LIKE) {
+                Path h = heart(x, y, d);
+                if (liked) {
+                    Paint inside = fill(LOVE);
+                    inside.setShader(warm(x, y, 11 * d));
+                    c.drawPath(h, inside);
+                    line.setColor(0xB3FFFFFF); // a small gloss
+                    c.drawArc(x - 8.5f * d, y - 7 * d, x - 1.5f * d, y, 185, 75, false, line);
+                } else {
+                    c.drawPath(h, line);
+                }
+            } else if (kind == SAVE) {
+                // A ribbon that drops into place and turns gold, with a tick.
+                float drop = stored && progress < 1 ? (float) Math.sin(Math.PI * Math.min(1, progress * 2)) : 0;
+                Path mark = new Path();
+                mark.moveTo(x - 7.5f * d, y - 8 * d);
+                mark.quadTo(x - 7.5f * d, y - 11 * d, x - 4.5f * d, y - 11 * d);
+                mark.lineTo(x + 4.5f * d, y - 11 * d);
+                mark.quadTo(x + 7.5f * d, y - 11 * d, x + 7.5f * d, y - 8 * d);
+                mark.lineTo(x + 7.5f * d, y + (10.5f + 3 * drop) * d);
+                mark.lineTo(x, y + (5 + 3 * drop) * d);
+                mark.lineTo(x - 7.5f * d, y + (10.5f + 3 * drop) * d);
+                mark.close();
+                if (stored) {
+                    Paint inside = fill(color);
+                    inside.setShader(new android.graphics.LinearGradient(x, y - 11 * d, x, y + 11 * d,
+                            0xFFFFC53D, 0xFFF08C00, android.graphics.Shader.TileMode.CLAMP));
+                    c.drawPath(mark, inside);
+                    if (progress > 0.5f) {
+                        line.setColor(0xFFFFFFFF);
+                        c.drawLine(x - 3.5f * d, y - 2.5f * d, x - d, y, line);
+                        c.drawLine(x - d, y, x + 3.5f * d, y - 5 * d, line);
+                    }
+                } else {
+                    c.drawPath(mark, line);
+                }
+            } else if (kind == REPOST) {
+                repostSign(c, x, y, d, line, sent);
+            } else {
+                // A round bubble with a short tail and three dots, as in a chat.
+                Path b = new Path();
+                b.arcTo(x - 10.5f * d, y - 10.5f * d, x + 10.5f * d, y + 10.5f * d, 160, 310, true);
+                b.lineTo(x - 10.5f * d, y + 10.8f * d);
+                b.close();
+                c.drawPath(b, line);
+                for (int i = -1; i <= 1; i++) c.drawCircle(x + i * 4.2f * d, y, 1.35f * d, fill(color));
+            }
+            c.restore();
+
+            if (count > 0) {
+                // A fresh like slides its new number up into place.
+                float in = liked || sent ? Math.min(1, progress * 2.5f) : 1;
+                t.setAlpha(Math.round(255 * in));
+                c.drawText(number, left + 27 * d, y + 5 * d + (1 - in) * 9 * d, t);
+            }
+        }
+
+        /** Two arrows chasing each other; once reposted they turn green and hold a tick. */
+        private void repostSign(Canvas c, float x, float y, float d, Paint line, boolean sent) {
+            if (sent) {
+                line.setStrokeWidth(2.2f * d);
+                line.setShader(new android.graphics.LinearGradient(x - 11 * d, y + 10 * d,
+                        x + 11 * d, y - 10 * d, 0xFF00796B, 0xFF19C37D,
+                        android.graphics.Shader.TileMode.CLAMP));
+            }
+            Paint head = new Paint(line);
+            head.setStyle(Paint.Style.FILL_AND_STROKE);
+            c.save();
+            if (sent && progress < 1) {
+                // Half a turn with a slight overshoot. The sign looks the same at the end.
+                float k = progress - 1;
+                c.rotate(180 * (1 + k * k * (2.7f * k + 1.7f)), x, y);
+            }
+            for (int half = 0; half < 2; half++) {
+                Path arm = new Path();
+                arm.moveTo(x - 8 * d, y + 1.5f * d);
+                arm.lineTo(x - 8 * d, y - 2 * d);
+                arm.quadTo(x - 8 * d, y - 6 * d, x - 4 * d, y - 6 * d);
+                arm.lineTo(x + 5 * d, y - 6 * d);
+                c.drawPath(arm, line);
+                Path tip = new Path();
+                tip.moveTo(x + 5 * d, y - 9.5f * d);
+                tip.lineTo(x + 10 * d, y - 6 * d);
+                tip.lineTo(x + 5 * d, y - 2.5f * d);
+                tip.close();
+                c.drawPath(tip, head);
+                c.rotate(180, x, y); // the second arrow is the first, turned over
+            }
+            c.restore();
+            if (sent && progress > 0.5f) {
+                Path tick = new Path();
+                tick.moveTo(x - 3 * d, y);
+                tick.lineTo(x - d, y + 2 * d);
+                tick.lineTo(x + 3 * d, y - 2 * d);
+                line.setStrokeWidth(1.8f * d);
+                c.drawPath(tick, line);
+            }
+        }
+
+        /** A ring that opens, then coloured sparks that fly out and vanish. */
+        private void burstAround(Canvas c, float x, float y, float d, boolean green) {
+            float ring = (progress - 0.1f) / 0.35f;
+            if (ring > 0 && ring < 1) {
+                Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth((1 - ring) * 6 * d);
+                p.setColor(kind == SAVE ? 0xFFFFB300 : green ? 0xFF2BC4A0 : 0xFFFF5C7A);
+                c.drawCircle(x, y, (6 + 13 * ring) * d, p);
+            }
+            float fly = (progress - 0.25f) / 0.7f;
+            if (fly <= 0 || fly >= 1) return;
+            int[] colors = kind == SAVE
+                    ? new int[]{0xFFFFC53D, 0xFFF08C00, 0xFFFFE08A, 0xFFFF8A3D, 0xFF00A884}
+                    : green
+                    ? new int[]{0xFF00796B, 0xFF00A884, 0xFF7ED957, 0xFF3D8BFF, 0xFFFFC53D}
+                    : new int[]{0xFFFF8A3D, 0xFFF4284E, 0xFFD6249F, 0xFF3D8BFF, 0xFFFFC53D};
+            float far = (13 + 9 * (1 - (1 - fly) * (1 - fly))) * d;
+            for (int i = 0; i < 8; i++) {
+                double turn = Math.PI * 2 * i / 8 - Math.PI / 2;
+                c.drawCircle(x + far * (float) Math.cos(turn), y + far * (float) Math.sin(turn),
+                        (i % 2 == 0 ? 2.4f : 1.6f) * d * (1 - fly), fill(colors[i % colors.length]));
+            }
+        }
+
         @Override
         protected void onDraw(Canvas c) {
             float d = getResources().getDisplayMetrics().density;
@@ -472,26 +661,12 @@ final class Art {
             float x = getWidth() / 2f - (counted && count > 0 ? 10 * d : 0), y = getHeight() / 2f;
             int color = !on ? IDLE : kind == LIKE ? LOVE : kind == SAVE ? Ui.ACCENT : AGAIN;
             Paint line = thread(color, 2 * d, 0);
+            if (kind <= REPOST || kind == SAVE) {
+                social(c, d);
+                return;
+            }
             Path p = new Path();
-            if (kind == LIKE) {
-                // One thread: it starts as a loose end, makes a heart and crosses itself.
-                p.moveTo(x - 9 * d, y + 13 * d);
-                p.quadTo(x - 3 * d, y + 12 * d, x, y + 9 * d);
-                p.cubicTo(x - 17 * d, y - 2 * d, x - 11 * d, y - 17 * d, x, y - 6 * d);
-                p.cubicTo(x + 11 * d, y - 17 * d, x + 17 * d, y - 2 * d, x, y + 9 * d);
-                p.quadTo(x - 2 * d, y + 11 * d, x + 6 * d, y + 13 * d);
-            } else if (kind == REPOST) {
-                p.moveTo(x - 10 * d, y + 2 * d);
-                p.cubicTo(x - 10 * d, y - 11 * d, x + 2 * d, y - 11 * d, x + 9 * d, y - 6 * d);
-                p.moveTo(x + 4 * d, y - 11 * d);
-                p.lineTo(x + 9 * d, y - 6 * d);
-                p.lineTo(x + 3 * d, y - 4 * d);
-                p.moveTo(x + 10 * d, y - 2 * d);
-                p.cubicTo(x + 10 * d, y + 11 * d, x - 2 * d, y + 11 * d, x - 9 * d, y + 6 * d);
-                p.moveTo(x - 4 * d, y + 11 * d);
-                p.lineTo(x - 9 * d, y + 6 * d);
-                p.lineTo(x - 3 * d, y + 4 * d);
-            } else if (kind == SHARE) {
+            if (kind == SHARE) {
                 // A paper plane, folded along the thread.
                 p.moveTo(x - 11 * d, y - d);
                 p.lineTo(x + 11 * d, y - 10 * d);
@@ -500,14 +675,6 @@ final class Art {
                 p.close();
                 p.moveTo(x - d, y + 2 * d);
                 p.lineTo(x + 11 * d, y - 10 * d);
-            } else if (kind == SAVE) {
-                // A bookmark.
-                p.moveTo(x - 7 * d, y - 11 * d);
-                p.lineTo(x + 7 * d, y - 11 * d);
-                p.lineTo(x + 7 * d, y + 11 * d);
-                p.lineTo(x, y + 5 * d);
-                p.lineTo(x - 7 * d, y + 11 * d);
-                p.close();
             } else if (kind == STICKER) {
                 // A sticker with its corner peeling off, and a smile.
                 p.moveTo(x + 2 * d, y + 11 * d);
@@ -526,57 +693,20 @@ final class Art {
                 p.lineTo(x + 4 * d, y - 3 * d);
                 p.moveTo(x - 4 * d, y + 2 * d);
                 p.quadTo(x - d, y + 5 * d, x + 2 * d, y + 3 * d);
-            } else if (kind == COMMENT) {
-                // A speech loop whose tail is the end of the thread.
-                p.moveTo(x - 10 * d, y + 12 * d);
-                p.quadTo(x - 6 * d, y + 9 * d, x - 6 * d, y + 6 * d);
-                p.cubicTo(x - 16 * d, y - 2 * d, x - 9 * d, y - 11 * d, x, y - 11 * d);
-                p.cubicTo(x + 14 * d, y - 11 * d, x + 14 * d, y + 8 * d, x, y + 8 * d);
-                p.quadTo(x - 3 * d, y + 8 * d, x - 6 * d, y + 6 * d);
             }
 
-            float fillIn = Math.max(0, (progress - 0.6f) / 0.4f);
-            if (kind == SAVE && on) c.drawPath(p, fill(color));
-            if (kind == LIKE && on) {
-                Paint inside = fill(LOVE);
-                inside.setAlpha(Math.round(255 * fillIn));
-                Path heart = new Path();
-                heart.moveTo(x, y + 9 * d);
-                heart.cubicTo(x - 17 * d, y - 2 * d, x - 11 * d, y - 17 * d, x, y - 6 * d);
-                heart.cubicTo(x + 11 * d, y - 17 * d, x + 17 * d, y - 2 * d, x, y + 9 * d);
-                c.drawPath(heart, inside);
-            }
             if (on && progress < 1) {
                 // Only the part of the thread that has been sewn so far, with a gold needle tip.
                 PathMeasure measure = new PathMeasure(p, false);
                 Path part = new Path();
                 float[] tip = new float[2];
-                if (kind == SAVE) {
-                    c.drawPath(p, line);
-                } else if (kind == LIKE) {
-                    float length = measure.getLength() * progress;
-                    measure.getSegment(0, length, part, true);
-                    measure.getPosTan(length, tip, null);
-                    c.drawPath(part, line);
-                    c.drawCircle(tip[0], tip[1], 2.8f * d, fill(GOLD));
-                } else {
-                    c.save();
-                    c.rotate(360 * progress, x, y);
-                    c.drawPath(p, line);
-                    c.restore();
-                }
+                c.save();
+                c.rotate(360 * progress, x, y);
+                c.drawPath(p, line);
+                c.restore();
             } else {
                 c.drawPath(p, line);
             }
-            if (kind == LIKE && on && fillIn > 0) {
-                Paint stitch = thread(GOLD, 1.2f * d, 2.5f * d);
-                stitch.setAlpha(Math.round(255 * fillIn));
-                Path seam = new Path();
-                seam.moveTo(x - 7 * d, y - 5 * d);
-                seam.quadTo(x - 5 * d, y + d, x, y + 4 * d);
-                c.drawPath(seam, stitch);
-            }
-
             if (counted && count > 0) {
                 Paint t = fill(color);
                 t.setTextSize(14 * d);
