@@ -5,7 +5,7 @@ import java.util.regex.Pattern;
 
 /** A mention is a hidden link whose words start with @ and lead to an account or a library. */
 final class Mentions {
-    private static final Pattern MARK = Pattern.compile(
+    static final Pattern MARK = Pattern.compile(
             "\\[@[^\\[\\]\\n]{1,60}\\]\\(khayt://([ul])/([A-Za-z0-9_-]{1,128})\\)");
 
     /** What is written into the text; kind is "u" or "l". */
