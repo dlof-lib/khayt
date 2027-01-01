@@ -301,10 +301,11 @@ service cloud.firestore {
 
     match /reposts/{id} {
       allow get: if signedIn() && id.matches(me() + '_.*');
-      allow list: if signedIn() && resource.data.userId == me();
+      allow list: if signedIn(); // followers see who passed a post on
       allow create: if active() && id == me() + '_' + request.resource.data.postId
         && request.resource.data.userId == me()
-        && request.resource.data.keys().hasOnly(['userId','postId'])
+        && request.resource.data.keys().hasOnly(['userId','postId','createdAt'])
+        && (!('createdAt' in request.resource.data) || request.resource.data.createdAt == request.time)
         && counted(/databases/$(database)/documents/posts/$(request.resource.data.postId), 'reposts', 1);
       allow delete: if active() && resource.data.userId == me()
         && counted(/databases/$(database)/documents/posts/$(resource.data.postId), 'reposts', -1);
