@@ -197,10 +197,10 @@ final class PostStyle {
         @Override
         public void draw(Canvas c) {
             float x = getBounds().exactCenterX(), y = getBounds().exactCenterY(), u = getBounds().width() / 32f;
-            Path p = new Path();
-            p.moveTo(x, y + 12 * u);
-            p.cubicTo(x - 23 * u, y - 3 * u, x - 9 * u, y - 19 * u, x, y - 6 * u);
-            p.cubicTo(x + 9 * u, y - 19 * u, x + 23 * u, y - 3 * u, x, y + 12 * u);
+            Path p = Art.Action.heart(x, y, 1.35f * u);
+            int alpha = fill.getAlpha();
+            fill.setShader(Art.Action.warm(x, y, 15 * u));
+            fill.setAlpha(alpha);
             c.drawPath(p, fill);
             c.drawPath(p, edge);
         }
