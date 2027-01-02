@@ -33,6 +33,7 @@ final class SocialButton extends LinearLayout {
     private final String off, on, waiting;
     private State state;
     private boolean busy;
+    private float party = 1; // 0..1 while the sparks fly, 1 when still
 
     SocialButton(Activity a, String off, String on, String waiting, Consumer<State> press) {
         super(a);
@@ -76,12 +77,46 @@ final class SocialButton extends LinearLayout {
     void show(State next, boolean working) {
         boolean changed = state != next;
         busy = working;
+        boolean joined = working && next == State.ON && state == State.OFF; // a press, not a load or undo
         draw(next);
+        if (joined) celebrate();
         if (changed) {
             animate().cancel();
             setScaleX(0.96f);
             setScaleY(0.96f);
             animate().scaleX(1f).scaleY(1f).setDuration(160).start();
+        }
+    }
+
+    private void celebrate() {
+        android.animation.ValueAnimator a = android.animation.ValueAnimator.ofFloat(0, 1);
+        a.setDuration(700);
+        a.addUpdateListener(v -> {
+            party = (float) v.getAnimatedValue();
+            invalidate();
+        });
+        a.start();
+    }
+
+    /** A wave across the capsule and sparks around the tick. */
+    @Override
+    protected void dispatchDraw(Canvas c) {
+        super.dispatchDraw(c);
+        if (party >= 1 || state != State.ON) return;
+        float d = getResources().getDisplayMetrics().density;
+        float x = getWidth() / 2f, y = getHeight() / 2f;
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(0xFF00A884);
+        p.setAlpha(Math.round(60 * (1 - party)));
+        c.drawRoundRect(x * (1 - party), 0, x * (1 + party), getHeight(), y, y, p);
+        int[] colors = {0xFFFFC53D, 0xFF00A884, 0xFFF4284E, 0xFF3D8BFF};
+        float out = 1 - (1 - party) * (1 - party);
+        for (int i = 0; i < 12; i++) {
+            double turn = Math.PI * 2 * i / 12;
+            p.setColor(colors[i % colors.length]);
+            p.setAlpha(Math.round(255 * (1 - party)));
+            c.drawCircle(x + (float) Math.cos(turn) * out * (x - 4 * d),
+                    y + (float) Math.sin(turn) * out * (y - 3 * d), (i % 2 == 0 ? 3 : 2) * d, p);
         }
     }
 
@@ -97,8 +132,9 @@ final class SocialButton extends LinearLayout {
             words = off;
             shape = Mark.PLUS;
         } else if (next == State.ON) {
-            fill = 0xFFFFF3CC;
-            edge = 0xFFF2DC8E;
+            fill = 0xFFE6F6F1;
+            edge = 0xFFA8DDCB;
+            ink = 0xFF00695C;
             words = on;
             shape = Mark.CHECK;
         } else if (next == State.WAITING) {
@@ -116,8 +152,12 @@ final class SocialButton extends LinearLayout {
         boolean spin = busy || next == State.LOADING;
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(fill);
-        bg.setCornerRadius(Ui.dp(a, 12));
-        bg.setStroke(Ui.dp(a, 1), edge);
+        if (next == State.OFF) {
+            bg.setOrientation(GradientDrawable.Orientation.TL_BR);
+            bg.setColors(new int[]{Ui.YELLOW, 0xFFFFB300});
+        }
+        bg.setCornerRadius(Ui.dp(a, 24));
+        if (next != State.OFF) bg.setStroke(Ui.dp(a, 1), edge);
         int ripple = next == State.OFF ? 0x401F1B16 : 0x228A6100;
         setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), bg, null));
         label.setText(words);
