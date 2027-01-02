@@ -140,6 +140,21 @@ final class Article {
         words.setTypeface(Typeface.createFromAsset(a.getAssets(), "fonts/amiri.ttf"));
         words.setLineSpacing(0, 1.3f);
         words.setPadding(0, Ui.dp(a, 16), 0, 0);
+        // The index sits at the head of the article; a press goes to that part.
+        LinearLayout index = Ui.column(a);
+        List<Integer> parts = headings(words.getText());
+        if (parts.size() > 1) {
+            index.setPadding(0, Ui.dp(a, 14), 0, Ui.dp(a, 6));
+            index.addView(Ui.text(a, "الفهرس", 17, true));
+            for (int at : parts) {
+                TextView line = Ui.text(a, "• " + title(words.getText(), at), 15, false);
+                line.setMinHeight(Ui.dp(a, 40));
+                line.setGravity(Gravity.CENTER_VERTICAL);
+                line.setOnClickListener(v -> jump(words, scroll, at));
+                index.addView(line);
+            }
+        }
+        page.addView(index);
         page.addView(words);
         scroll.addView(page);
 
@@ -150,6 +165,9 @@ final class Article {
             words.setTextColor(INK[paper[0]]);
             words.setLinkTextColor(LINK[paper[0]]);
             words.setTextSize(size[0]);
+            for (int i = 0; i < index.getChildCount(); i++) {
+                ((TextView) index.getChildAt(i)).setTextColor(i == 0 ? INK[paper[0]] : LINK[paper[0]]);
+            }
             for (LinearLayout row : new LinearLayout[]{top, (LinearLayout) all.getChildAt(all.getChildCount() - 1)}) {
                 for (int i = 0; i < row.getChildCount(); i++) {
                     View child = row.getChildAt(i);
@@ -222,12 +240,15 @@ final class Article {
         List<Integer> at = headings(words.getText());
         String[] names = new String[at.size()];
         for (int i = 0; i < names.length; i++) names[i] = title(words.getText(), at.get(i));
-        new AlertDialog.Builder(a).setTitle("المحتويات").setItems(names, (dialog, i) -> {
-            Layout layout = words.getLayout();
-            if (layout != null) {
-                scroll.smoothScrollTo(0, words.getTop() + words.getPaddingTop()
-                        + layout.getLineTop(layout.getLineForOffset(at.get(i))));
-            }
-        }).show();
+        new AlertDialog.Builder(a).setTitle("المحتويات")
+                .setItems(names, (dialog, i) -> jump(words, scroll, at.get(i))).show();
+    }
+
+    private static void jump(TextView words, ScrollView scroll, int at) {
+        Layout layout = words.getLayout();
+        if (layout != null) {
+            scroll.smoothScrollTo(0, words.getTop() + words.getPaddingTop()
+                    + layout.getLineTop(layout.getLineForOffset(at)));
+        }
     }
 }
