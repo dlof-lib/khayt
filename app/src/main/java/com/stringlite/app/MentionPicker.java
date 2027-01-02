@@ -270,7 +270,9 @@ final class MentionPicker {
         LinearLayout page = Ui.column(a);
         int p = Ui.dp(a, 16);
         page.setPadding(p, 0, p, 0);
-        EditText words = Ui.input(a, "🔍 ابحث عن حساب أو مكتبة", false);
+        EditText words = Ui.input(a, "ابحث عن حساب أو مكتبة", false);
+        words.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_ui_search, 0, 0, 0);
+        words.setCompoundDrawablePadding(Ui.dp(a, 8));
         page.addView(words);
         ListView list = new ListView(a);
         list.setDivider(null);
@@ -377,8 +379,9 @@ final class MentionPicker {
         if (one[0].equals("u")) {
             row.addView(face.apply(one[1], 42));
         } else {
-            TextView book = Ui.text(a, "📚", 20, false);
-            book.setGravity(Gravity.CENTER);
+            ImageView book = new ImageView(a);
+            book.setImageResource(R.drawable.ic_ui_files);
+            book.setScaleType(ImageView.ScaleType.CENTER);
             row.addView(book, new LinearLayout.LayoutParams(Ui.dp(a, 42), Ui.dp(a, 42)));
         }
         LinearLayout names = Ui.column(a);
