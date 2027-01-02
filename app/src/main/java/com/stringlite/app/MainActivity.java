@@ -449,6 +449,7 @@ public class MainActivity extends Activity {
         if (composer != null) {
             composer.removeAllViews();
             composer.setVisibility(View.GONE);
+            composer.setPadding(0, 0, 0, 0);
         }
         header.setVisibility(View.VISIBLE);
         heading.setText("");
@@ -933,7 +934,7 @@ public class MainActivity extends Activity {
         TextView words = Ui.text(this, "⇄ أُعيد نشره" + when, 13, true);
         words.setTextColor(0xFF00796B);
         words.setPaddingRelative(Ui.dp(this, 8), 0, 0, 0);
-        Consumer<String> say = name -> words.setText("⇄ " + name + more + " · إعادة نشر" + when);
+        Consumer<String> say = name -> words.setText(Icons.text(this, "⇄ " + name + more + " · إعادة نشر" + when, 0xFF00796B));
         if (first.equals(uid)) say.accept("أنت");
         else Names.user(first, say::accept);
         strip.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
@@ -3338,11 +3339,24 @@ public class MainActivity extends Activity {
                 rules.setOnClickListener(v -> rules.setMaxLines(rules.getMaxLines() == 3 ? Integer.MAX_VALUE : 3));
                 info.addView(rules);
             }
-            body.addView(info);
-            body.addView(Ui.button(this, "▤ ملفات المكتبة", v -> open(() -> shelf(id, owner))));
+            // Two pages under one header: what is written here, and what the library is.
+            LinearLayout bar = Ui.column(this), posts = Ui.column(this), about = Ui.column(this);
+            body.addView(bar);
+            body.addView(posts);
+            body.addView(about);
+            about.addView(info);
+            memberFaces(about, id, s);
+            about.addView(Ui.button(this, "👥 كل المنضمين", v -> joined.run()));
+            about.addView(Ui.button(this, "▤ ملفات المكتبة", v -> open(() -> shelf(id, owner))));
             libraryStickers(id, owner, s);
-            if (!str(d, "pinned").isEmpty()) pinned(id, str(d, "pinned"), owner.equals(uid), s);
-            feed(db.collection("posts").whereEqualTo("libraryId", id));
+            lastInto(posts);
+            if (!str(d, "pinned").isEmpty()) {
+                pinned(id, str(d, "pinned"), owner.equals(uid), s);
+                lastInto(posts);
+            }
+            posts.addView(Ui.button(this, "▤ فهرس المكتبة", v -> open(() -> libraryIndex(id))));
+            feed(db.collection("posts").whereEqualTo("libraryId", id), posts);
+            libraryTabs(bar, posts, about, id.equals(aboutOpen) ? 1 : 0, id);
         }).addOnFailureListener(this::fail);
     }
 
@@ -3450,6 +3464,75 @@ public class MainActivity extends Activity {
     }
 
     /** The pinned post, unless it was deleted, moved away or written by a blocked account. */
+    /** Every title in a library on one page (up to 200), with a box to narrow them. */
+    private void libraryIndex(String libId) {
+        int s = clear();
+        heading.setText("فهرس المكتبة");
+        Query all = db.collection("posts").whereEqualTo("libraryId", libId)
+                .orderBy(FieldPath.documentId()).limit(200);
+        loading(all.get(), body).addOnSuccessListener(q -> {
+            if (s != screen) return;
+            EditText find = Ui.input(this, "ابحث في العناوين", false);
+            body.addView(find);
+            LinearLayout list = Ui.column(this);
+            body.addView(list);
+            List<String> names = new ArrayList<>();
+            for (DocumentSnapshot d : q) {
+                if (blocked.contains(str(d, "authorId"))) continue;
+                String name = str(d, "title").trim();
+                if (name.isEmpty()) {
+                    Blob packed = d.getBlob("body");
+                    String text = packed == null ? "" : TextTidy.plain(Gz.unpack(packed.toBytes())).trim();
+                    name = text.split("\n", 2)[0];
+                    if (name.length() > 60) name = name.substring(0, 60) + "…";
+                    if (name.isEmpty()) name = "منشور بلا نص";
+                }
+                names.add(name);
+                String post = d.getId();
+                TextView row = Ui.text(this, names.size() + ".  " + name + "\n" + str(d, "authorName"), 15, false);
+                row.setPadding(Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10));
+                row.setOnClickListener(v -> open(() -> {
+                    int now = clear();
+                    heading.setText("المنشور");
+                    showPost(post, now);
+                }));
+                list.addView(row);
+            }
+            if (names.isEmpty()) list.addView(Ui.text(this, "لا توجد منشورات بعد", 15, false));
+            find.addTextChangedListener(new android.text.TextWatcher() {
+                public void beforeTextChanged(CharSequence c, int start, int count, int after) { }
+
+                public void onTextChanged(CharSequence c, int start, int before, int count) { }
+
+                public void afterTextChanged(android.text.Editable e) {
+                    String want = e.toString().trim().toLowerCase(java.util.Locale.ROOT);
+                    for (int i = 0; i < names.size(); i++) {
+                        boolean hit = names.get(i).toLowerCase(java.util.Locale.ROOT).contains(want);
+                        list.getChildAt(i).setVisibility(hit ? View.VISIBLE : View.GONE);
+                    }
+                }
+            });
+        }).addOnFailureListener(this::fail);
+    }
+
+    private String aboutOpen; // the library whose "about" page was left open
+
+    /** Moves the view just added to the page into one of its sections. */
+    private void lastInto(LinearLayout section) {
+        View last = body.getChildAt(body.getChildCount() - 1);
+        body.removeView(last);
+        section.addView(last);
+    }
+
+    private void libraryTabs(LinearLayout bar, View posts, View about, int chosen, String id) {
+        bar.removeAllViews();
+        bar.addView(LibraryViews.tabs(this, new String[]{"المنشورات", "عن المكتبة"}, chosen,
+                i -> libraryTabs(bar, posts, about, i, id)));
+        posts.setVisibility(chosen == 0 ? View.VISIBLE : View.GONE);
+        about.setVisibility(chosen == 1 ? View.VISIBLE : View.GONE);
+        aboutOpen = chosen == 1 ? id : null;
+    }
+
     private void pinned(String libId, String postId, boolean mine, int s) {
         LinearLayout slot = PostStyle.feed(this);
         body.addView(slot);
@@ -3497,7 +3580,8 @@ public class MainActivity extends Activity {
                     WriteBatch w = db.batch();
                     w.set(link, membership(uid, myName, d, version));
                     w.update(lib, "members", FieldValue.increment(1));
-                    return w.commit();
+                    return w.commit().addOnSuccessListener(
+                            done -> Ui.toast(this, "أهلاً بك في «" + name + "»"));
                 });
             }
         };
@@ -3525,6 +3609,7 @@ public class MainActivity extends Activity {
                         .setNegativeButton("إلغاء", null).show();
             }
         });
+        memberFaces(into, id, s);
         into.addView(made[0]);
         load[0] = () -> {
             made[0].show(SocialButton.State.LOADING, false);
@@ -3553,6 +3638,31 @@ public class MainActivity extends Activity {
     }
 
     /** Shows the new state and count at once, then writes; a refused write puts both back. */
+    /** A few overlapping faces of a library's members; stays hidden while there are none. */
+    private void memberFaces(LinearLayout into, String libraryId, int s) {
+        LinearLayout row = Ui.row(this);
+        row.setGravity(Gravity.CENTER);
+        row.setVisibility(View.GONE);
+        into.addView(row);
+        db.collection("memberships").whereEqualTo("libraryId", libraryId).limit(12).get().addOnSuccessListener(q -> {
+            if (s != screen) return;
+            int drawn = 0;
+            for (DocumentSnapshot m : q) {
+                String who = str(m, "userId");
+                if (blocked.contains(who) || drawn == 5) continue;
+                ImageView face = avatar(who, 32);
+                if (drawn++ > 0) ((LinearLayout.LayoutParams) face.getLayoutParams()).setMarginStart(-Ui.dp(this, 10));
+                row.addView(face);
+            }
+            if (drawn == 0) return;
+            TextView words = Ui.text(this, "من المنضمين", 12, false);
+            words.setTextColor(0xFF756B58);
+            words.setPaddingRelative(Ui.dp(this, 8), 0, 0, 0);
+            row.addView(words);
+            row.setVisibility(View.VISIBLE);
+        });
+    }
+
     private void change(SocialButton b, SocialButton.State next, IntConsumer count, int by,
                         java.util.function.Supplier<Task<Void>> write) {
         SocialButton.State before = b.state();
@@ -3737,24 +3847,22 @@ public class MainActivity extends Activity {
                 corner.setMargins(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), 0);
                 banner.addView(settings, corner);
             }
-            identity.addView(banner, new LinearLayout.LayoutParams(-1, Ui.dp(this, 164)));
+            identity.addView(banner, new LinearLayout.LayoutParams(-1, Ui.dp(this, 112)));
 
             // The picture sits in the middle of its own reflection; the numbers go under the cover.
             FrameLayout ring = new FrameLayout(this);
             ring.addView(new Art.Halo(this), new FrameLayout.LayoutParams(-1, -1));
-            ImageView face = avatar(id, 96, reflection::setImage);
-            ring.addView(face, new FrameLayout.LayoutParams(Ui.dp(this, 96), Ui.dp(this, 96), Gravity.CENTER));
-            banner.addView(ring, new FrameLayout.LayoutParams(Ui.dp(this, 122), Ui.dp(this, 122), Gravity.CENTER));
+            ImageView face = avatar(id, 76, reflection::setImage);
+            ring.addView(face, new FrameLayout.LayoutParams(Ui.dp(this, 76), Ui.dp(this, 76), Gravity.CENTER));
+            banner.addView(ring, new FrameLayout.LayoutParams(Ui.dp(this, 96), Ui.dp(this, 96), Gravity.CENTER));
             // The name comes straight under the picture, in the ordinary app font.
-            TextView name = Ui.text(this, str(d, "name"), 22, true);
+            TextView name = Ui.text(this, str(d, "name"), 19, true);
             name.setGravity(Gravity.CENTER);
-            name.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), 0);
+            name.setPadding(Ui.dp(this, 14), Ui.dp(this, 4), Ui.dp(this, 14), 0);
             identity.addView(name);
             TextView mark = Badges.chip(this, "u_" + id);
             ((LinearLayout.LayoutParams) mark.getLayoutParams()).gravity = Gravity.CENTER_HORIZONTAL;
             identity.addView(mark);
-            if (id.equals(uid)) identity.addView(Ui.button(this, "التوثيق",
-                    v -> Badges.manage(this, "u_" + id, str(d, "name"), this::refresh)));
             if (!str(d, "domain").isEmpty()) {
                 TextView domain = Ui.label(this, "✦ " + str(d, "domain"), 12, true);
                 domain.setTextColor(Ui.ACCENT);
@@ -3778,7 +3886,7 @@ public class MainActivity extends Activity {
             identity.addView(top);
 
             LinearLayout words = Ui.column(this);
-            words.setPadding(Ui.dp(this, 14), Ui.dp(this, 4), Ui.dp(this, 14), Ui.dp(this, 14));
+            words.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), Ui.dp(this, 10));
             Date joined = d.getDate("createdAt");
             if (!str(d, "bio").isEmpty() || !str(d, "city").isEmpty() || joined != null || !linksOf(d).isEmpty()) {
                 String bio = str(d, "bio");
@@ -3799,7 +3907,7 @@ public class MainActivity extends Activity {
                 inside.addView(caption);
                 TextView summary = Ui.label(this, bio.isEmpty()
                         ? android.text.TextUtils.join("  ·  ", facts) : bio, 13, false);
-                summary.setMaxLines(1);
+                summary.setMaxLines(2);
                 summary.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 inside.addView(summary);
                 about.addView(inside, new LinearLayout.LayoutParams(0, -2, 1));
@@ -3808,11 +3916,13 @@ public class MainActivity extends Activity {
                 about.addView(more);
                 about.setOnClickListener(v -> aboutSheet(str(d, "name"), bio, facts, linksOf(d), me));
                 LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(-1, -2);
-                gap.topMargin = Ui.dp(this, 10);
+                gap.topMargin = Ui.dp(this, 6);
                 words.addView(about, gap);
             }
             identity.addView(words);
             body.addView(identity);
+            titleFollows(name, str(d, "name"), s);
+            shrinkOnScroll(banner, ring, s);
 
             StringBuilder card = new StringBuilder(ShareLinks.text(str(d, "name") + " في Goloc", "u", id));
             for (Map<?, ?> l : linksOf(d)) {
@@ -3825,6 +3935,8 @@ public class MainActivity extends Activity {
                 actions.addView(soft(Ui.small(this, "تعديل الملف", v -> open(this::editProfile))));
                 actions.addView(soft(Ui.small(this, "رقم الهاتف", v -> open(this::editPhone))));
                 actions.addView(soft(Ui.small(this, "مشاركة", v -> share.run())));
+                actions.addView(soft(Ui.small(this, "التوثيق",
+                        v -> Badges.manage(this, "u_" + id, str(d, "name"), this::refresh))));
                 body.addView(actions);
             } else {
                 Map<String, Object> m = new HashMap<>();
@@ -3963,6 +4075,43 @@ public class MainActivity extends Activity {
         return out;
     }
 
+    /** As the cover leaves the screen, the picture shrinks and fades, lagging a little behind. */
+    private void shrinkOnScroll(View cover, View picture, int s) {
+        cover.getViewTreeObserver().addOnScrollChangedListener(new android.view.ViewTreeObserver.OnScrollChangedListener() {
+            private final android.graphics.Rect seen = new android.graphics.Rect();
+
+            @Override
+            public void onScrollChanged() {
+                if (s != screen) {
+                    if (cover.getViewTreeObserver().isAlive()) cover.getViewTreeObserver().removeOnScrollChangedListener(this);
+                    return;
+                }
+                if (cover.getHeight() == 0) return;
+                // How much of the cover has gone past the top, from none (0) to all (1).
+                float gone = cover.getLocalVisibleRect(seen)
+                        ? Math.max(0, Math.min(1, seen.top / (float) cover.getHeight())) : 1;
+                picture.setScaleX(1 - 0.5f * gone);
+                picture.setScaleY(1 - 0.5f * gone);
+                picture.setAlpha(1 - 0.7f * gone);
+                picture.setTranslationY(gone * cover.getHeight() * 0.35f);
+            }
+        });
+    }
+
+    /** Once the name scrolls out of sight, the top bar carries it. */
+    private void titleFollows(TextView name, String who, int s) {
+        name.getViewTreeObserver().addOnScrollChangedListener(new android.view.ViewTreeObserver.OnScrollChangedListener() {
+            @Override
+            public void onScrollChanged() {
+                if (s != screen) {
+                    if (name.getViewTreeObserver().isAlive()) name.getViewTreeObserver().removeOnScrollChangedListener(this);
+                    return;
+                }
+                heading.setText(name.getGlobalVisibleRect(new android.graphics.Rect()) ? "الملف الشخصي" : who);
+            }
+        });
+    }
+
     private TextView stat(LinearLayout row, String label) {
         TextView t = Ui.text(this, "…\n" + label, 12, false);
         t.setGravity(Gravity.CENTER);
@@ -4092,14 +4241,39 @@ public class MainActivity extends Activity {
         loading(db.collection("users").document(uid).get(), body).addOnSuccessListener(d -> {
             if (s != screen) return;
             FirebaseUser account = auth.getCurrentUser();
+            ImageView face = avatar(uid, 88);
+            ((LinearLayout.LayoutParams) face.getLayoutParams()).gravity = Gravity.CENTER_HORIZONTAL;
+            LinearLayout hero = Ui.column(this);
+            android.graphics.drawable.GradientDrawable sky = new android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                    new int[]{0xFFFFF3CC, 0xFFFFD978, 0xFFFFC1A1});
+            sky.setCornerRadius(Ui.dp(this, 22));
+            hero.setBackground(sky);
+            hero.setPadding(0, Ui.dp(this, 18), 0, Ui.dp(this, 10));
+            face.setElevation(Ui.dp(this, 6));
+            hero.addView(face);
+            body.addView(hero, new LinearLayout.LayoutParams(-1, -2));
+            TextView change = Ui.text(this, "📷 تغيير الصورة", 14, true);
+            change.setTextColor(0xFF5C4100);
+            change.setGravity(Gravity.CENTER);
+            change.setMinHeight(Ui.dp(this, 44));
+            change.setBackground(pill(0xCCFFFFFF));
+            change.setPadding(Ui.dp(this, 18), 0, Ui.dp(this, 18), 0);
+            LinearLayout.LayoutParams under = new LinearLayout.LayoutParams(-2, Ui.dp(this, 40));
+            under.gravity = Gravity.CENTER_HORIZONTAL;
+            under.topMargin = Ui.dp(this, 10);
+            hero.addView(change, under);
+            LinearLayout basics = formCard("👤 الأساسية");
             if (account != null) {
-                body.addView(Ui.text(this, "البريد (لا يظهر لغيرك): " + account.getEmail(), 13, false));
+                TextView mail = Ui.text(this, "🔒 " + account.getEmail() + " (لا يظهر لغيرك)", 12, false);
+                mail.setTextColor(0xFF756B58);
+                basics.addView(mail);
             }
             EditText name = limit(Ui.input(this, "الاسم الظاهر", false), 40);
             name.setText(str(d, "name"));
-            body.addView(Ui.text(this, "الاسم الظاهر (يتغير مرة كل 30 يوماً)", 14, false));
-            body.addView(name);
-            body.addView(Ui.button(this, "تغيير الاسم", v -> {
+            basics.addView(Ui.text(this, "الاسم الظاهر (يتغير مرة كل 30 يوماً)", 13, true));
+            basics.addView(name);
+            basics.addView(Ui.button(this, "تغيير الاسم", v -> {
                 String typed = val(name);
                 if (typed.isEmpty() || typed.equals(str(d, "name"))) return;
                 confirm("تغيير اسمك إلى «" + typed + "»؟", () -> d.getReference()
@@ -4118,10 +4292,24 @@ public class MainActivity extends Activity {
             Spinner domain = new Spinner(this);
             domain.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, DOMAINS));
             domain.setSelection(Math.max(0, java.util.Arrays.asList(DOMAINS).indexOf(str(d, "domain"))));
-            body.addView(bio);
-            body.addView(city);
-            body.addView(domain);
-            body.addView(Ui.text(this, "روابطك (حتى 5)", 16, true));
+            LinearLayout more = formCard("✎ عنك");
+            more.addView(bio);
+            TextView left = Ui.text(this, bio.length() + " / 300", 11, false);
+            left.setTextColor(0xFF756B58);
+            left.setGravity(Gravity.END);
+            more.addView(left);
+            bio.addTextChangedListener(new android.text.TextWatcher() {
+                public void beforeTextChanged(CharSequence c, int start, int count, int after) { }
+
+                public void onTextChanged(CharSequence c, int start, int before, int count) {
+                    left.setText(c.length() + " / 300");
+                }
+
+                public void afterTextChanged(android.text.Editable e) { }
+            });
+            more.addView(city);
+            more.addView(domain);
+            LinearLayout linkCard = formCard("🔗 روابطك (حتى 5)");
             List<Map<?, ?>> old = linksOf(d);
             EditText[][] rows = new EditText[5][2];
             for (int i = 0; i < 5; i++) {
@@ -4132,10 +4320,46 @@ public class MainActivity extends Activity {
                     rows[i][0].setText(String.valueOf(old.get(i).get("title")));
                     rows[i][1].setText(String.valueOf(old.get(i).get("url")));
                 }
-                body.addView(rows[i][0]);
-                body.addView(rows[i][1]);
+                linkCard.addView(rows[i][0]);
+                linkCard.addView(rows[i][1]);
+                // Only the filled links and one empty pair are shown; the button reveals the rest.
+                int shown = i <= Math.min(old.size(), 4) ? View.VISIBLE : View.GONE;
+                rows[i][0].setVisibility(shown);
+                rows[i][1].setVisibility(shown);
             }
-            body.addView(Ui.primary(this, "حفظ", v -> {
+            Button[] add = new Button[1];
+            add[0] = Ui.button(this, "+ إضافة رابط", v -> {
+                for (int i = 0; i < 5; i++) {
+                    if (rows[i][0].getVisibility() == View.GONE) {
+                        rows[i][0].setVisibility(View.VISIBLE);
+                        rows[i][1].setVisibility(View.VISIBLE);
+                        rows[i][0].requestFocus();
+                        if (i == 4) v.setVisibility(View.GONE);
+                        return;
+                    }
+                }
+            });
+            if (old.size() >= 4) add[0].setVisibility(View.GONE);
+            linkCard.addView(add[0]);
+            // A new picture redraws the page, so typed changes must be saved first.
+            String before = formText(name, bio, city, rows) + domain.getSelectedItemPosition();
+            View.OnClickListener photo = v -> {
+                if (before.equals(formText(name, bio, city, rows) + domain.getSelectedItemPosition())) pickAvatar();
+                else Ui.toast(this, "احفظ تعديلاتك أولاً ثم غيّر الصورة");
+            };
+            soften(name);
+            soften(bio);
+            soften(city);
+            for (EditText[] pair : rows) {
+                soften(pair[0]);
+                soften(pair[1]);
+            }
+            face.setOnClickListener(photo);
+            change.setOnClickListener(photo);
+            // Save stays under the thumb, in the bar below the scrolling page (cleared with the screen).
+            composer.setPadding(Ui.dp(this, 14), Ui.dp(this, 6), Ui.dp(this, 14), Ui.dp(this, 6));
+            composer.setVisibility(View.VISIBLE);
+            composer.addView(Ui.primary(this, "● حفظ التعديلات", v -> {
                 List<Map<String, Object>> links = new ArrayList<>();
                 for (EditText[] r : rows) {
                     if (val(r[1]).isEmpty()) continue;
@@ -4163,6 +4387,42 @@ public class MainActivity extends Activity {
                         });
             }));
         }).addOnFailureListener(this::fail);
+    }
+
+    /** A rounded, tinted field whose edge turns gold while it is being written in. */
+    private void soften(EditText field) {
+        android.graphics.drawable.StateListDrawable looks = new android.graphics.drawable.StateListDrawable();
+        looks.addState(new int[]{android.R.attr.state_focused}, fieldShape(Color.WHITE, 0xFFE0A100, 2));
+        looks.addState(new int[]{}, fieldShape(0xFFFAF6EA, 0xFFEDE4CC, 1));
+        field.setBackground(looks);
+        field.setPadding(Ui.dp(this, 14), Ui.dp(this, 11), Ui.dp(this, 14), Ui.dp(this, 11));
+        LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(-1, -2);
+        gap.topMargin = Ui.dp(this, 8);
+        field.setLayoutParams(gap);
+    }
+
+    private android.graphics.drawable.GradientDrawable fieldShape(int fill, int edge, int width) {
+        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+        shape.setColor(fill);
+        shape.setCornerRadius(Ui.dp(this, 14));
+        shape.setStroke(Ui.dp(this, width), edge);
+        return shape;
+    }
+
+    /** A titled white sheet for one part of a form. */
+    private LinearLayout formCard(String title) {
+        LinearLayout card = Ui.card(this);
+        TextView head = Ui.text(this, title, 16, true);
+        head.setTextColor(Ui.ACCENT);
+        card.addView(head);
+        body.addView(card);
+        return card;
+    }
+
+    private static String formText(EditText name, EditText bio, EditText city, EditText[][] links) {
+        StringBuilder all = new StringBuilder(val(name)).append('\n').append(val(bio)).append('\n').append(val(city));
+        for (EditText[] r : links) all.append('\n').append(val(r[0])).append('\n').append(val(r[1]));
+        return all.toString();
     }
 
     /** Three tabs under the identity card. Only the content below them is redrawn. */
